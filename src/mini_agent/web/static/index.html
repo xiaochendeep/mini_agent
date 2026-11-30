@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mini Agent · Gemini Style Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar" id="sidebar" aria-label="Chat history">
+      <div class="sidebar-top">
+        <button class="icon-btn" id="btn-toggle-sidebar" title="收起/展开侧边栏" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <button class="new-chat-btn" id="btn-new-chat">
+          <span class="gemini-sparkle-sm" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18">
+              <defs>
+                <linearGradient id="gemGrad1" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#4285f4" />
+                  <stop offset="50%" stop-color="#9b72cb" />
+                  <stop offset="100%" stop-color="#d96570" />
+                </linearGradient>
+              </defs>
+              <path fill="url(#gemGrad1)" d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
+            </svg>
+          </span>
+          <span class="sidebar-label">New chat</span>
+        </button>
+      </div>
+
+      <div class="sidebar-section-title sidebar-label">Recent</div>
+      <div class="session-list" id="session-list"></div>
+
+      <div class="sidebar-footer">
+        <button class="sidebar-util-btn" id="btn-theme-toggle" title="切换深浅主题">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <span class="sidebar-label" id="theme-label">Dark mode</span>
+        </button>
+        <button class="sidebar-util-btn" id="btn-open-settings" title="设置中心">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.4 1.13H21a2 2 0 0 1 0 4h-.09c-.63.11-1.14.53-1.4 1.13z" />
+          </svg>
+          <span class="sidebar-label">Settings</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-area">
+      <header class="top-bar">
+        <div class="top-bar-left">
+          <span class="brand-name">Mini Agent</span>
+
+          <!-- Multi-Repo Workspace Selector -->
+          <div class="repo-picker-wrap">
+            <button class="top-pill-btn" id="btn-repo-picker" type="button" title="多选联合看代码的仓库（无隔离）">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22" />
+              </svg>
+              <span id="repo-picker-label">代码库 (0)</span>
+              <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </button>
+            <div class="repo-popover hidden" id="repo-popover">
+              <div class="repo-pop-head">
+                <span>联合挂载代码库（多选无隔离）</span>
+              </div>
+              <div class="repo-pop-list" id="repo-pop-list"></div>
+              <div class="popover-divider"></div>
+              <button class="popover-item popover-action" type="button" id="btn-open-repos-settings">
+                <span>+ 拉取 GitHub 或导入本地仓库...</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Context Usage Meter -->
+          <span class="ctx-meter-pill" id="ctx-meter-pill" title="当前上下文占用（达到 80% 将自动摘要压缩）">
+            Ctx 0%
+          </span>
+        </div>
+        <div class="top-bar-right">
+          <button class="inspector-toggle-btn" id="btn-toggle-inspector">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="3" width="18" height="18" rx="3" />
+              <line x1="15" y1="3" x2="15" y2="21" />
+            </svg>
+            <span>Trace &amp; Memory</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="workspace-body">
+        <!-- Center Chat Canvas -->
+        <section class="chat-pane">
+          <div class="chat-scroll" id="chat-scroll">
+            <div class="chat-canvas" id="chat-canvas">
+              <!-- Welcome Screen -->
+              <div class="welcome-state" id="welcome-state">
+                <div class="welcome-sparkle">
+                  <svg viewBox="0 0 24 24" width="44" height="44">
+                    <path fill="url(#gemGrad1)" d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
+                  </svg>
+                </div>
+                <h1 class="welcome-title">Hello, Builder</h1>
+                <p class="welcome-subtitle">
+                  三层记忆 · 80% 自动压缩 · 同构通用子 Agent · GitHub 多仓联合看代码 · Office &amp; 数据分析插件
+                </p>
+                <div class="starter-grid">
+                  <button class="starter-card" data-prompt="并行调研并对比 mini_agent 的记忆与子Agent设计">
+                    <div class="starter-icon">⚡</div>
+                    <div class="starter-title">并行通用子 Agent</div>
+                    <div class="starter-desc">主 Agent 同时派发 2 个隔离上下文子 Agent 协同调研并汇总</div>
+                  </button>
+                  <button class="starter-card" data-prompt="搜索当前已挂载代码库里的 class Agent 并总结核心入口">
+                    <div class="starter-icon">🧩</div>
+                    <div class="starter-title">多仓库无隔离联合看代码</div>
+                    <div class="starter-desc">在顶部勾选多个 GitHub / 本地仓库，跨库联合搜索与阅读</div>
+                  </button>
+                  <button class="starter-card" data-prompt="帮我生成一份 Word 总结报告和一个 Token 图表">
+                    <div class="starter-icon">📊</div>
+                    <div class="starter-title">Office 套件与数据分析</div>
+                    <div class="starter-desc">支持读写 Word / Excel / PPT / PDF，输出可下载文件与图表</div>
+                  </button>
+                  <button class="starter-card" data-prompt="记住我偏好简洁且带表格总结的中文回答">
+                    <div class="starter-icon">🧠</div>
+                    <div class="starter-title">跨会话记忆 &amp; 个性化</div>
+                    <div class="starter-desc">三层记忆持久召回，支持自定义语气、亲切度与排版风格</div>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Dynamic Messages Container -->
+              <div class="messages-list" id="messages-list"></div>
+            </div>
+          </div>
+
+          <!-- Floating M3 Pill Composer (Image 2 style right side, no mic) -->
+          <div class="composer-wrap">
+            <div class="workspace-strip hidden" id="workspace-strip"></div>
+            <div class="mention-popover hidden" id="mention-popover" role="dialog" aria-label="Mention GitHub projects"></div>
+            <div class="composer-box">
+              <div class="attached-files hidden" id="attached-files"></div>
+              <textarea
+                id="composer-input"
+                rows="1"
+                placeholder="Ask Mini Agent... (Enter 发送，Shift+Enter 换行)"
+              ></textarea>
+              <div class="composer-toolbar">
+                <div class="composer-left-actions">
+                  <input type="file" id="file-upload-input" class="hidden" multiple />
+                  <button class="attach-btn" id="btn-upload-file" type="button" title="上传表格/文档 (.csv/.xlsx/.docx/.pdf/.pptx)">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </button>
+                </div>
+                <div class="composer-right-actions">
+                  <div class="model-picker-wrap">
+                    <button
+                      class="composer-model-btn"
+                      id="btn-composer-model"
+                      type="button"
+                      title="切换模型或配置 API"
+                      aria-haspopup="true"
+                      aria-expanded="false"
+                    >
+                      <svg class="bolt-icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+                        <path d="M13 2L4.5 13.5H11L10 22L19.5 10.5H13L13 2Z" />
+                      </svg>
+                      <span class="composer-model-name" id="composer-model-name">Mini Agent</span>
+                      <span class="composer-model-tag" id="composer-model-tag">Mock</span>
+                    </button>
+                    <div class="model-popover hidden" id="model-popover" role="menu">
+                      <button class="popover-item" type="button" data-mode="mock">
+                        <div>
+                          <div class="popover-title">Mini Agent <span class="popover-tag">Mock</span></div>
+                          <div class="popover-desc">免 Key 本地演示模式（含子 Agent、插件与 Cache 模拟）</div>
+                        </div>
+                        <span class="popover-check" id="pop-check-mock">✓</span>
+                      </button>
+                      <button class="popover-item" type="button" data-mode="openai_compat" id="pop-item-live">
+                        <div>
+                          <div class="popover-title"><span id="pop-live-name">OpenAI-Compatible</span> <span class="popover-tag">Live</span></div>
+                          <div class="popover-desc" id="pop-live-desc">使用已配置的外部大模型 API</div>
+                        </div>
+                        <span class="popover-check hidden" id="pop-check-live">✓</span>
+                      </button>
+                      <div class="popover-divider"></div>
+                      <button class="popover-item popover-action" type="button" id="btn-popover-settings">
+                        <span>模型与 API 配置...</span>
+                      </button>
+                    </div>
+                  </div>
+                  <button class="send-btn is-empty" id="btn-send" title="发送消息" aria-label="Send message">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <line x1="12" y1="19" x2="12" y2="5" />
+                      <polyline points="5 12 12 5 19 12" />
+                    </svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <div class="composer-footnote">
+              每步思考、工具执行、子 Agent 轨迹、80% 压缩与 Token/Cache 明细均自动原子落盘至 JSON。
+            </div>
+          </div>
+        </section>
+
+        <!-- Right Inspector Drawer -->
+        <aside class="inspector-drawer" id="inspector-drawer">
+          <div class="inspector-tabs">
+            <button class="tab-btn active" data-tab="tokens">Tokens &amp; Steps</button>
+            <button class="tab-btn" data-tab="memory">3-Tier Memory</button>
+            <button class="tab-btn" data-tab="json">Raw JSON</button>
+          </div>
+
+          <div class="inspector-content" id="tab-tokens"></div>
+          <div class="inspector-content hidden" id="tab-memory"></div>
+          <div class="inspector-content hidden" id="tab-json"></div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Split Settings Center Modal -->
+  <div class="modal-backdrop hidden" id="settings-modal">
+    <div class="settings-shell" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <aside class="settings-nav">
+        <div class="settings-nav-title" id="settings-title">设置中心</div>
+        <button class="snav-item active" type="button" data-stab="general">⚙ 通用设置</button>
+        <button class="snav-item" type="button" data-stab="personalization">✨ 个性化</button>
+        <button class="snav-item" type="button" data-stab="models">⚡ 模型与缓存</button>
+        <button class="snav-item" type="button" data-stab="usage">📈 用量统计</button>
+        <button class="snav-item" type="button" data-stab="plugins">🧩 插件与能力</button>
+        <button class="snav-item" type="button" data-stab="repos">🐙 代码仓库 &amp; GitHub</button>
+      </aside>
+
+      <div class="settings-body">
+        <div class="settings-head">
+          <h2 id="settings-panel-title">通用设置</h2>
+          <button class="icon-btn" id="btn-close-settings" aria-label="Close">✕</button>
+        </div>
+
+        <form id="settings-form" class="settings-scroll-area">
+          <!-- Tab 1: General -->
+          <div class="stab-panel" id="stab-general">
+            <div class="s-group">
+              <h3>文件位置</h3>
+              <div class="form-row">
+                <label>工作区根目录 (workspace_root)</label>
+                <input type="text" id="cfg-workspace-root" />
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>会话 JSON 目录 (sessions_dir)</label>
+                  <input type="text" id="cfg-sessions-dir" />
+                </div>
+                <div class="form-row">
+                  <label>长期记忆目录 (memory_dir)</label>
+                  <input type="text" id="cfg-memory-dir" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>代码仓库目录 (repos_dir)</label>
+                  <input type="text" id="cfg-repos-dir" />
+                </div>
+                <div class="form-row">
+                  <label>导出文档目录 (exports_dir)</label>
+                  <input type="text" id="cfg-exports-dir" />
+                </div>
+              </div>
+            </div>
+
+            <div class="s-group">
+              <h3>默认权限</h3>
+              <div class="form-grid-3">
+                <div class="form-row">
+                  <label>文件读写权限</label>
+                  <select id="cfg-file-access">
+                    <option value="workspace_rw">工作区读写 (默认)</option>
+                    <option value="readonly">仅只读</option>
+                    <option value="ask">写入前确认</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>联网与 GitHub API</label>
+                  <select id="cfg-allow-network">
+                    <option value="true">允许 (默认)</option>
+                    <option value="false">禁用联网</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>代码执行权限</label>
+                  <select id="cfg-allow-code-exec">
+                    <option value="false">仅安全分析 (默认)</option>
+                    <option value="true">允许执行</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="s-group">
+              <h3>上下文 80% 自动压缩与交互</h3>
+              <div class="form-checks">
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-auto-compact" />
+                  <span>上下文达到阈值时自动摘要压缩 (auto_compact)</span>
+                </label>
+              </div>
+              <div class="form-grid-2" style="margin-top:8px;">
+                <div class="form-row">
+                  <label>触发压缩阈值 (%)</label>
+                  <input type="number" id="cfg-compact-pct" min="40" max="95" />
+                </div>
+                <div class="form-row">
+                  <label>压缩策略</label>
+                  <select id="cfg-compact-mode">
+                    <option value="summarize">LLM 摘要压缩 (保留完整 JSON 原史)</option>
+                    <option value="watermark_trim">静默原子块裁剪 (零额外 Token)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-checks" style="margin-top:10px;">
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-enable-suggestions" />
+                  <span>每轮回复后生成 2~3 条对话建议胶囊 (enable_suggestions)</span>
+                </label>
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-enable-subagent" />
+                  <span>默认启用通用子 Agent 派发 (enable_subagent)</span>
+                </label>
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-enable-memory" />
+                  <span>默认启用长期记忆读写工具 (enable_memory_tools)</span>
+                </label>
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-persist-tools" />
+                  <span>将工具中间消息写入短期记忆 (persist_tool_steps)</span>
+                </label>
+                <label class="check-item">
+                  <input type="checkbox" id="cfg-record-input" />
+                  <span>JSON 每步冗余保存完整 input_messages</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 2: Personalization (Exact Image-1 layout) -->
+          <div class="stab-panel hidden" id="stab-personalization">
+            <div class="persona-list">
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">Base style and tone</div>
+                  <div class="persona-sub">Choose the overall tone of replies</div>
+                </div>
+                <select class="persona-select" id="per-base-style">
+                  <option value="default">Default</option>
+                  <option value="professional">专业严谨</option>
+                  <option value="friendly">轻松自然</option>
+                  <option value="concise">极简干练</option>
+                  <option value="tutor">循循善诱</option>
+                </select>
+              </div>
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">亲切程度</div>
+                  <div class="persona-sub">Choose how friendly replies sound</div>
+                </div>
+                <select class="persona-select" id="per-warmth">
+                  <option value="default">默认</option>
+                  <option value="more">更亲切</option>
+                  <option value="less">更克制</option>
+                </select>
+              </div>
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">热情程度</div>
+                  <div class="persona-sub">Choose how upbeat replies sound</div>
+                </div>
+                <select class="persona-select" id="per-enthusiasm">
+                  <option value="default">默认</option>
+                  <option value="more">更热情</option>
+                  <option value="less">更沉稳</option>
+                </select>
+              </div>
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">表情符号</div>
+                  <div class="persona-sub">Choose how often replies use emoji</div>
+                </div>
+                <select class="persona-select" id="per-emoji">
+                  <option value="default">默认</option>
+                  <option value="more">多用</option>
+                  <option value="less">少用</option>
+                  <option value="none">完全不用</option>
+                </select>
+              </div>
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">Visual answers</div>
+                  <div class="persona-sub">Choose between standard replies and replies with more visual or interactive content</div>
+                </div>
+                <select class="persona-select" id="per-visual">
+                  <option value="default">Default</option>
+                  <option value="more_visual">多用表格与图表</option>
+                  <option value="text_only">纯文本为主</option>
+                </select>
+              </div>
+              <div class="persona-row">
+                <div class="persona-info">
+                  <div class="persona-title">标题和列表</div>
+                  <div class="persona-sub">Choose how often replies use headings and lists</div>
+                </div>
+                <select class="persona-select" id="per-headers">
+                  <option value="default">默认</option>
+                  <option value="structured">多用标题列表</option>
+                  <option value="prose">自然段落为主</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row" style="margin-top:14px;">
+              <label>自定义指令 (Custom instructions — 稳定编译进系统前缀，不破坏 Cache)</label>
+              <textarea id="per-custom" rows="3" placeholder="例如：涉及架构方案时先给结论与 Mermaid 图，再列风险点..."></textarea>
+            </div>
+          </div>
+
+          <!-- Tab 3: Models & Cache -->
+          <div class="stab-panel hidden" id="stab-models">
+            <div class="s-group">
+              <h3>模型接入配置</h3>
+              <div class="form-row">
+                <label>Provider 模式</label>
+                <select id="cfg-provider-mode">
+                  <option value="mock">Demo Mock (零配置离线演示)</option>
+                  <option value="openai_compat">OpenAI-Compatible API (DeepSeek / OpenAI / Claude 代理 / Qwen / Gemini)</option>
+                </select>
+              </div>
+              <div id="openai-fields" class="hidden">
+                <div class="form-row">
+                  <label>Base URL</label>
+                  <input type="text" id="cfg-base-url" placeholder="https://api.deepseek.com/v1" />
+                </div>
+                <div class="form-row">
+                  <label>API Key <span class="hint" id="cfg-key-hint"></span></label>
+                  <input type="password" id="cfg-api-key" placeholder="留空则保持当前已配置 Key" />
+                </div>
+                <div class="form-row">
+                  <label>Model</label>
+                  <input type="text" id="cfg-model" placeholder="deepseek-chat" />
+                </div>
+              </div>
+              <div class="profile-banner" id="model-profile-banner"></div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>覆盖 Context Window (留空按模型自动识别)</label>
+                  <input type="number" id="cfg-custom-ctx" placeholder="例如 128000" />
+                </div>
+                <div class="form-row">
+                  <label>Cache 策略 (留空按模型自动匹配)</label>
+                  <select id="cfg-custom-cache">
+                    <option value="">自动匹配模型默认策略</option>
+                    <option value="implicit_prefix">implicit_prefix (OpenAI / DeepSeek / Gemini)</option>
+                    <option value="explicit_breakpoints">explicit_breakpoints (Claude cache_control)</option>
+                    <option value="none">none (关闭缓存断点)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="form-row">
+                <label>System Prompt</label>
+                <textarea id="cfg-system-prompt" rows="3"></textarea>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>Max Steps</label>
+                  <input type="number" id="cfg-max-steps" min="1" max="30" />
+                </div>
+                <div class="form-row">
+                  <label>Sub-Agent Max Depth</label>
+                  <input type="number" id="cfg-max-depth" min="0" max="4" />
+                </div>
+              </div>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>Short-Term High Watermark</label>
+                  <input type="number" id="cfg-hwm" min="4" max="200" />
+                </div>
+                <div class="form-row">
+                  <label>Short-Term Low Watermark</label>
+                  <input type="number" id="cfg-lwm" min="2" max="150" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 4: Usage Analytics -->
+          <div class="stab-panel hidden" id="stab-usage">
+            <div class="usage-toolbar">
+              <div class="seg-group" id="usage-granularity">
+                <button type="button" class="seg-btn active" data-gran="hour" data-win="24">按小时 (24h)</button>
+                <button type="button" class="seg-btn" data-gran="day" data-win="7">按天 (7天)</button>
+                <button type="button" class="seg-btn" data-gran="day" data-win="30">按天 (30天)</button>
+              </div>
+              <button type="button" class="btn-small" id="btn-refresh-usage">刷新</button>
+            </div>
+            <div id="usage-analytics-body"></div>
+            <div class="s-group" style="margin-top:12px;">
+              <h3>软预算提醒上限 (Tokens，留空表示不限制)</h3>
+              <div class="form-grid-2">
+                <div class="form-row">
+                  <label>每小时 Token 预算</label>
+                  <input type="number" id="cfg-hourly-limit" placeholder="例如 50000" />
+                </div>
+                <div class="form-row">
+                  <label>每日 Token 预算</label>
+                  <input type="number" id="cfg-daily-limit" placeholder="例如 300000" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 5: Plugins -->
+          <div class="stab-panel hidden" id="stab-plugins">
+            <p class="hint" style="margin-top:0;">所有插件工具统一遵循「通用设置 -> 默认权限」的目录与读写边界。</p>
+            <div class="plugins-grid" id="plugins-grid"></div>
+          </div>
+
+          <!-- Tab 6: Repositories & GitHub OAuth -->
+          <div class="stab-panel hidden" id="stab-repos">
+            <div class="s-group">
+              <h3>GitHub 授权登录 (Device Flow)</h3>
+              <div id="github-auth-panel"></div>
+            </div>
+
+            <div class="s-group">
+              <h3>拉取 GitHub 或导入本地多个代码库</h3>
+              <div class="repo-add-grid">
+                <div class="inline-input-row">
+                  <input type="text" id="repo-pull-input" placeholder="owner/repo 或 https://github.com/owner/repo" />
+                  <button type="button" class="btn-small" id="btn-pull-repo">拉取到本地</button>
+                </div>
+                <div class="inline-input-row">
+                  <input type="text" id="repo-local-input" placeholder="本地代码目录绝对路径 (如 c:\Users\...\my_project)" />
+                  <button type="button" class="btn-small" id="btn-register-local">导入本地目录</button>
+                </div>
+              </div>
+              <div class="repos-list" id="settings-repos-list"></div>
+            </div>
+          </div>
+
+          <div class="modal-actions sticky-actions">
+            <button type="button" class="btn-secondary" id="btn-cancel-settings">关闭</button>
+            <button type="submit" class="btn-primary">保存配置</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
