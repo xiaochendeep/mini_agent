@@ -535,7 +535,52 @@
           <!-- Tab 5: Plugins -->
           <div class="stab-panel hidden" id="stab-plugins">
             <p class="hint" style="margin-top:0;">所有插件工具统一遵循「通用设置 -> 默认权限」的目录与读写边界。</p>
+            <div class="s-group">
+              <h3>高危工具审批</h3>
+              <p class="hint">写入 / 破坏性工具（如 write_file、run_shell、云资源变更）执行前的确认策略。</p>
+              <div class="form-grid-3">
+                <div class="form-row">
+                  <label>审批模式</label>
+                  <select id="cfg-approval-mode">
+                    <option value="ask">弹窗确认 (ask)</option>
+                    <option value="auto">自动放行 (auto)</option>
+                    <option value="deny">直接拒绝 (deny)</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>触发风险级别</label>
+                  <select id="cfg-approval-min-risk">
+                    <option value="write">write 及以上</option>
+                    <option value="destructive">仅 destructive</option>
+                  </select>
+                </div>
+                <div class="form-row">
+                  <label>等待超时 (秒)</label>
+                  <input type="number" id="cfg-approval-timeout" min="10" step="10" />
+                </div>
+              </div>
+            </div>
             <div class="plugins-grid" id="plugins-grid"></div>
+            <div class="plugin-config-panel hidden" id="plugin-config-panel"></div>
+
+            <div class="s-group" style="margin-top:14px;">
+              <h3>MCP 服务器</h3>
+              <p class="hint">兼容 Cursor / Claude 的 mcpServers 格式。密钥请写成 <code>${ENV_VAR}</code> 引用环境变量，避免明文落盘。</p>
+              <div id="mcp-servers-list"></div>
+              <div class="form-row">
+                <label>服务器名称</label>
+                <input type="text" id="mcp-new-name" placeholder="例如 github / filesystem" />
+              </div>
+              <div class="form-row">
+                <label>配置 JSON（单个 server，或粘贴完整 {"mcpServers": {...}} 批量导入）</label>
+                <textarea id="mcp-new-config" rows="6" spellcheck="false" placeholder='{"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]}'></textarea>
+              </div>
+              <div style="display:flex;gap:8px;">
+                <button type="button" class="btn-small" id="btn-mcp-test">测试连接</button>
+                <button type="button" class="btn-small primary" id="btn-mcp-save">保存</button>
+              </div>
+              <pre class="mcp-test-output hidden" id="mcp-test-output"></pre>
+            </div>
           </div>
 
           <!-- Tab 6: Repositories & GitHub OAuth -->
@@ -569,6 +614,8 @@
       </div>
     </div>
   </div>
+
+  <div class="approval-stack" id="approval-stack"></div>
 
   <script src="/static/app.js"></script>
 </body>

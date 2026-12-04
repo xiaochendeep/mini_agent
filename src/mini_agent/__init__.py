@@ -1,6 +1,6 @@
 from .agent import Agent, DEFAULT_SUBAGENT_SYSTEM_PROMPT, DEFAULT_SYSTEM_PROMPT
 from .analytics import compute_usage_analytics
-from .hooks import AgentHook, ConsoleLoggerHook
+from .hooks import AgentHook, ApprovalBroker, ApprovalHook, ApprovalRequest, ConsoleLoggerHook
 from .llm import LLMParams, LLMProvider, MockLLMProvider, OpenAICompatibleProvider
 from .memory import (
     JsonLongTermMemory,
@@ -11,21 +11,32 @@ from .memory import (
 )
 from .models_catalog import CacheStrategy, ModelProfile, list_builtin_profiles, resolve_model_profile
 from .personalization import PersonalizationConfig, compile_persona_prompt
+from .mcp import McpHub, McpServerConfig
 from .plugins import (
+    AgentProfilePlugin,
+    AssembleRequest,
     DataAnalysisPlugin,
     ExcelPlugin,
     GitHubAuthManager,
     GitHubWorkspacePlugin,
+    GrafanaPlugin,
+    McpPlugin,
+    MultiCloudPlugin,
     PdfPlugin,
     Plugin,
+    PluginContext,
+    PluginManager,
     PluginPermissions,
     PptPlugin,
     RepoEntry,
     RepoManager,
     WordPlugin,
+    WorkspacePlugin,
 )
 from .session import JsonFileSessionStore, SessionStore
 from .tools import (
+    AgentProfile,
+    JsonSchemaTool,
     RunSubagentArgs,
     Tool,
     ToolRegistry,
@@ -56,7 +67,22 @@ __all__ = [
     "Agent",
     "AgentContext",
     "AgentHook",
+    "AgentProfile",
+    "AgentProfilePlugin",
     "AgentResult",
+    "ApprovalBroker",
+    "ApprovalHook",
+    "ApprovalRequest",
+    "AssembleRequest",
+    "GrafanaPlugin",
+    "JsonSchemaTool",
+    "McpHub",
+    "McpPlugin",
+    "McpServerConfig",
+    "MultiCloudPlugin",
+    "PluginContext",
+    "PluginManager",
+    "WorkspacePlugin",
     "CacheStrategy",
     "CompactionRecord",
     "ConsoleLoggerHook",

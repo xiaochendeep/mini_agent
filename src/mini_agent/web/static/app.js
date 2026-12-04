@@ -1093,9 +1093,15 @@ async function sendMessage(overrideText = null) {
         }
       } else if (eventName === "tool_start" && isMain) {
         state.liveRun.liveStatus = `执行工具 ${data.tool_call.name}`;
+      } else if (eventName === "approval_required") {
+        state.liveRun.liveStatus = `等待确认工具 ${data.tool_name}`;
+        renderApprovalCard(data);
       } else if (eventName === "subagent_start") {
         state.liveRun.liveStatus = `子 Agent ${data.child_ctx.agent_name} 运行中`;
+      } else if (eventName === "tool_end" && !isMain) {
+        clearApprovalCard(data.execution.tool_call_id);
       } else if (eventName === "tool_end" && isMain) {
+        clearApprovalCard(data.execution.tool_call_id);
         const step = state.liveRun.steps.find((s) => s.step_index === data.step_index);
         if (step) {
           step.tool_executions.push(data.execution);
@@ -1219,6 +1225,9 @@ async function openSettingsModal(initialTab = "general") {
   $("#cfg-lwm").value = c.low_watermark_messages ?? 24;
   $("#cfg-hourly-limit").value = c.hourly_token_limit || "";
   $("#cfg-daily-limit").value = c.daily_token_limit || "";
+  $("#cfg-approval-mode").value = c.approval_mode || "ask";
+  $("#cfg-approval-min-risk").value = c.approval_min_risk || "write";
+  $("#cfg-approval-timeout").value = c.approval_timeout_s ?? 120;
 
   const prof = c.resolved_profile || {};
   $("#model-profile-banner").innerHTML = `当前模型匹配档案：<strong>${escHtml(prof.display_name || "Mock")}</strong> · Context Window: <strong>${prof.context_window || 128000}</strong> · Cache 策略: <strong>${escHtml(prof.cache_strategy || "implicit_prefix")}</strong>`;
@@ -1295,24 +1304,43 @@ async function loadUsageAnalytics() {
   `;
 }
 
+const HEALTH_LABELS = { ok: "正常", degraded: "部分可用", error: "异常", stopped: "未启动" };
+
+function riskPillClass(risk) {
+  if (risk === "destructive") return "pill-tag risk-destructive";
+  if (risk === "write") return "pill-tag warn";
+  return "pill-tag";
+}
+
 async function loadPlugins() {
   state.plugins = await api("/api/plugins");
   const grid = $("#plugins-grid");
   grid.innerHTML = state.plugins
-    .map(
-      (p) => `
+    .map((p) => {
+      const health = p.health || {};
+      const risks = p.tool_risks || {};
+      const profiles = (p.agent_profiles || []).map((n) => `<span class="pill-tag cache">🤖 ${escHtml(n)}</span>`).join("");
+      return `
       <div class="plugin-card">
         <div class="plugin-head">
           <span class="plugin-name">${escHtml(p.name)}</span>
           <input type="checkbox" data-plugin-toggle="${escHtml(p.id)}" ${p.enabled ? "checked" : ""} />
         </div>
         <div class="plugin-desc">${escHtml(p.description)}</div>
+        <div class="plugin-health health-${escHtml(health.status || "stopped")}" title="${escHtml(health.message || "")}">
+          ● ${escHtml(HEALTH_LABELS[health.status] || health.status || "")}${health.message ? ` · ${escHtml(health.message)}` : ""}
+        </div>
         <div class="plugin-tools">
-          ${p.tools.map((t) => `<span class="pill-tag">${escHtml(t)}</span>`).join("")}
+          ${p.tools.map((t) => `<span class="${riskPillClass(risks[t])}" title="risk: ${escHtml(risks[t] || "read")}">${escHtml(t)}</span>`).join("")}
+          ${profiles}
+        </div>
+        <div class="plugin-actions">
+          ${p.has_config ? `<button type="button" class="btn-small" data-plugin-config="${escHtml(p.id)}">配置</button>` : ""}
+          ${p.enabled ? `<button type="button" class="btn-small" data-plugin-restart="${escHtml(p.id)}">重连 / 刷新</button>` : ""}
         </div>
       </div>
-    `
-    )
+    `;
+    })
     .join("");
 
   grid.querySelectorAll("[data-plugin-toggle]").forEach((cb) => {
@@ -1323,8 +1351,245 @@ async function loadPlugins() {
         body: JSON.stringify({ enabled: cb.checked }),
       });
       await loadConfig();
+      await loadPlugins();
     });
   });
+  grid.querySelectorAll("[data-plugin-config]").forEach((btn) => {
+    btn.addEventListener("click", () => openPluginConfig(btn.getAttribute("data-plugin-config")));
+  });
+  grid.querySelectorAll("[data-plugin-restart]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      btn.textContent = "连接中...";
+      try {
+        await api(`/api/plugins/${btn.getAttribute("data-plugin-restart")}/restart`, { method: "POST" });
+      } catch (err) {
+        alert(`重连失败：${err.message}`);
+      }
+      await loadPlugins();
+    });
+  });
+  await loadMcpServers();
+}
+
+function schemaFieldKind(prop) {
+  const variants = prop.anyOf ? prop.anyOf.filter((v) => v.type !== "null") : [prop];
+  const main = variants.length === 1 ? variants[0] : null;
+  if (!main) return "json";
+  if (main.enum) return "enum";
+  if (main.type === "boolean") return "boolean";
+  if (main.type === "integer" || main.type === "number") return "number";
+  if (main.type === "string") return "string";
+  return "json";
+}
+
+function renderSchemaField(key, prop, value) {
+  const kind = schemaFieldKind(prop);
+  const label = `${escHtml(prop.title || key)}${prop.description ? ` <span class="hint">${escHtml(prop.description)}</span>` : ""}`;
+  const attrs = `data-cfg-key="${escHtml(key)}" data-cfg-kind="${kind}"`;
+  if (kind === "boolean") {
+    return `<div class="form-row form-row-inline"><label><input type="checkbox" ${attrs} ${value ? "checked" : ""}/> ${label}</label></div>`;
+  }
+  if (kind === "enum") {
+    const opts = (prop.enum || (prop.anyOf || []).find((v) => v.enum)?.enum || [])
+      .map((o) => `<option value="${escHtml(o)}" ${o === value ? "selected" : ""}>${escHtml(o)}</option>`)
+      .join("");
+    return `<div class="form-row"><label>${label}</label><select ${attrs}>${opts}</select></div>`;
+  }
+  if (kind === "number" || kind === "string") {
+    const type = kind === "number" ? "number" : "text";
+    return `<div class="form-row"><label>${label}</label><input type="${type}" ${attrs} value="${escHtml(value ?? "")}" /></div>`;
+  }
+  return `<div class="form-row"><label>${label}</label><textarea rows="6" spellcheck="false" ${attrs}>${escHtml(JSON.stringify(value ?? null, null, 2))}</textarea></div>`;
+}
+
+async function openPluginConfig(pluginId) {
+  const panel = $("#plugin-config-panel");
+  const data = await api(`/api/plugins/${pluginId}/config`);
+  const props = (data.schema && data.schema.properties) || {};
+  const value = data.value || {};
+  panel.innerHTML = `
+    <div class="s-group">
+      <h3>插件配置：${escHtml(pluginId)}</h3>
+      <p class="hint">显示为 ******** 的值为已保存的密钥，保持不变即可；推荐使用 \${ENV_VAR} 引用环境变量。</p>
+      ${Object.entries(props).map(([k, p]) => renderSchemaField(k, p, value[k])).join("")}
+      <div style="display:flex;gap:8px;">
+        <button type="button" class="btn-small primary" id="btn-plugin-config-save">保存并重启插件</button>
+        <button type="button" class="btn-small" id="btn-plugin-config-close">关闭</button>
+      </div>
+    </div>`;
+  panel.classList.remove("hidden");
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  $("#btn-plugin-config-close").addEventListener("click", () => panel.classList.add("hidden"));
+  $("#btn-plugin-config-save").addEventListener("click", async () => {
+    const payload = {};
+    try {
+      panel.querySelectorAll("[data-cfg-key]").forEach((el) => {
+        const key = el.getAttribute("data-cfg-key");
+        const kind = el.getAttribute("data-cfg-kind");
+        if (kind === "boolean") payload[key] = el.checked;
+        else if (kind === "number") payload[key] = el.value === "" ? null : Number(el.value);
+        else if (kind === "json") payload[key] = JSON.parse(el.value || "null");
+        else payload[key] = el.value === "" && value[key] == null ? null : el.value;
+      });
+    } catch (err) {
+      alert(`JSON 格式错误：${err.message}`);
+      return;
+    }
+    try {
+      await api(`/api/plugins/${pluginId}/config`, { method: "PUT", body: JSON.stringify(payload) });
+      panel.classList.add("hidden");
+      await loadPlugins();
+    } catch (err) {
+      alert(`保存失败：${err.message}`);
+    }
+  });
+}
+
+async function loadMcpServers() {
+  const el = $("#mcp-servers-list");
+  if (!el) return;
+  let data;
+  try {
+    data = await api("/api/mcp/servers");
+  } catch (err) {
+    el.innerHTML = `<div class="hint">加载失败：${escHtml(err.message)}</div>`;
+    return;
+  }
+  const status = data.status || {};
+  const row = (name, cfg, source) => {
+    const st = status[name] || {};
+    const target = cfg.url || [cfg.command, ...(cfg.args || [])].filter(Boolean).join(" ");
+    return `
+      <div class="mcp-server-row">
+        <div>
+          <strong>${escHtml(name)}</strong>
+          <span class="plugin-health health-${st.status === "connected" ? "ok" : st.status === "error" ? "error" : "stopped"}">● ${escHtml(st.status || "idle")}${st.tool_count != null ? ` · ${st.tool_count} tools` : ""}</span>
+          <div class="hint mono">${escHtml(target)}${source === "file" ? " · 来自配置文件" : ""}</div>
+          ${st.error ? `<div class="hint" style="color:var(--warn)">${escHtml(st.error)}</div>` : ""}
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn-small" data-mcp-test="${escHtml(name)}">测试</button>
+          ${source === "config" ? `<button type="button" class="btn-small" data-mcp-edit="${escHtml(name)}">编辑</button><button type="button" class="btn-small" data-mcp-delete="${escHtml(name)}">删除</button>` : ""}
+        </div>
+      </div>`;
+  };
+  const rows = [
+    ...Object.entries(data.servers || {}).map(([n, c]) => row(n, c, "config")),
+    ...Object.entries(data.file_servers || {}).filter(([n]) => !(n in (data.servers || {}))).map(([n, c]) => row(n, c, "file")),
+  ];
+  el.innerHTML = rows.length
+    ? rows.join("")
+    : `<div class="hint">尚未配置 MCP 服务器（也可编辑 ${escHtml(data.file)}）。</div>`;
+
+  el.querySelectorAll("[data-mcp-test]").forEach((btn) =>
+    btn.addEventListener("click", () => testMcpServer(btn.getAttribute("data-mcp-test")))
+  );
+  el.querySelectorAll("[data-mcp-edit]").forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const name = btn.getAttribute("data-mcp-edit");
+      $("#mcp-new-name").value = name;
+      $("#mcp-new-config").value = JSON.stringify(data.servers[name], null, 2);
+    })
+  );
+  el.querySelectorAll("[data-mcp-delete]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const name = btn.getAttribute("data-mcp-delete");
+      if (!confirm(`删除 MCP 服务器 ${name}？`)) return;
+      await api(`/api/mcp/servers/${encodeURIComponent(name)}`, { method: "DELETE" });
+      await loadPlugins();
+    })
+  );
+}
+
+function showMcpOutput(text) {
+  const out = $("#mcp-test-output");
+  out.textContent = text;
+  out.classList.remove("hidden");
+}
+
+async function testMcpServer(name, config) {
+  showMcpOutput(`正在连接 ${name} ...`);
+  try {
+    const res = await api(`/api/mcp/servers/${encodeURIComponent(name)}/test`, {
+      method: "POST",
+      body: config ? JSON.stringify(config) : "null",
+    });
+    const tools = (res.tool_details || []).map((t) => `  - ${t.name}: ${t.description}`).join("\n");
+    showMcpOutput(
+      res.status === "connected" || res.status === "closed"
+        ? `✅ ${name} 连接成功（${res.server_name || "server"}），${res.tool_count} 个工具：\n${tools}`
+        : `❌ ${name} 连接失败：${res.error || res.status}`
+    );
+  } catch (err) {
+    showMcpOutput(`❌ ${err.message}`);
+  }
+}
+
+function readMcpForm() {
+  const name = $("#mcp-new-name").value.trim();
+  const parsed = JSON.parse($("#mcp-new-config").value || "{}");
+  return { name, parsed };
+}
+
+async function saveMcpServers() {
+  let form;
+  try {
+    form = readMcpForm();
+  } catch (err) {
+    alert(`JSON 格式错误：${err.message}`);
+    return;
+  }
+  const entries = form.parsed.mcpServers ? Object.entries(form.parsed.mcpServers) : [[form.name, form.parsed]];
+  try {
+    for (const [name, config] of entries) {
+      if (!name) throw new Error("请填写服务器名称");
+      await api("/api/mcp/servers", { method: "POST", body: JSON.stringify({ name, config }) });
+    }
+    $("#mcp-new-name").value = "";
+    $("#mcp-new-config").value = "";
+    showMcpOutput(`已保存 ${entries.length} 个 MCP 服务器，插件将在后台重新连接。`);
+    await loadPlugins();
+  } catch (err) {
+    alert(`保存失败：${err.message}`);
+  }
+}
+
+function renderApprovalCard(req) {
+  const stack = $("#approval-stack");
+  if (!stack || stack.querySelector(`[data-approval-id="${req.approval_id}"]`)) return;
+  const card = document.createElement("div");
+  card.className = `approval-card risk-${req.risk}`;
+  card.setAttribute("data-approval-id", req.approval_id);
+  card.setAttribute("data-tool-call-id", req.tool_call_id);
+  const args = req.arguments ? JSON.stringify(req.arguments, null, 2) : req.raw_arguments || "{}";
+  card.innerHTML = `
+    <div class="approval-title">⚠️ 工具调用待确认 <span class="${riskPillClass(req.risk)}">${escHtml(req.risk)}</span></div>
+    <div class="approval-meta"><strong>${escHtml(req.tool_name)}</strong> · ${escHtml(req.agent_name)}${req.depth ? ` (子 Agent d=${req.depth})` : ""}</div>
+    <pre class="approval-args">${escHtml(args.length > 1500 ? `${args.slice(0, 1500)}…` : args)}</pre>
+    <div class="approval-actions">
+      <button type="button" class="btn-small" data-decision="reject">拒绝</button>
+      <button type="button" class="btn-small primary" data-decision="approve">允许执行</button>
+    </div>`;
+  card.querySelectorAll("[data-decision]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      const approved = btn.getAttribute("data-decision") === "approve";
+      card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+      try {
+        await api(`/api/approvals/${req.approval_id}`, { method: "POST", body: JSON.stringify({ approved }) });
+      } catch (err) {
+        console.warn("approval decision failed", err);
+      }
+      card.remove();
+    })
+  );
+  stack.appendChild(card);
+}
+
+function clearApprovalCard(toolCallId) {
+  const card = document.querySelector(`#approval-stack [data-tool-call-id="${toolCallId}"]`);
+  if (card) card.remove();
 }
 
 async function loadGithubStatus() {
@@ -1658,6 +1923,9 @@ function bindEvents() {
       low_watermark_messages: Number($("#cfg-lwm").value),
       hourly_token_limit: hLimit ? Number(hLimit) : null,
       daily_token_limit: dLimit ? Number(dLimit) : null,
+      approval_mode: $("#cfg-approval-mode").value,
+      approval_min_risk: $("#cfg-approval-min-risk").value,
+      approval_timeout_s: Number($("#cfg-approval-timeout").value || 120),
     };
     const keyVal = $("#cfg-api-key").value.trim();
     if (keyVal) payload.api_key = keyVal;
@@ -1666,6 +1934,23 @@ function bindEvents() {
     await loadConfig();
     await loadRepos();
     $("#settings-modal").classList.add("hidden");
+  });
+
+  $("#btn-mcp-save").addEventListener("click", saveMcpServers);
+  $("#btn-mcp-test").addEventListener("click", () => {
+    let form;
+    try {
+      form = readMcpForm();
+    } catch (err) {
+      alert(`JSON 格式错误：${err.message}`);
+      return;
+    }
+    if (form.parsed.mcpServers) {
+      const [name, config] = Object.entries(form.parsed.mcpServers)[0] || [];
+      if (name) testMcpServer(name, config);
+      return;
+    }
+    testMcpServer(form.name || "draft", form.parsed);
   });
 
   $("#btn-upload-file").addEventListener("click", () => $("#file-upload-input").click());

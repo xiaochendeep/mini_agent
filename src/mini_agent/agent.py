@@ -18,7 +18,7 @@ from .session.store import SessionStore
 from .tools.base import Tool
 from .tools.memory_tools import create_memory_tools
 from .tools.registry import ToolRegistry
-from .tools.subagent_tool import RunSubagentArgs, create_subagent_tool
+from .tools.subagent_tool import AgentProfile, RunSubagentArgs, create_subagent_tool
 from .types import (
     AgentContext,
     AgentResult,
@@ -77,6 +77,7 @@ class Agent:
         personalization: PersonalizationConfig | None = None,
         enable_suggestions: bool = False,
         hooks: list[AgentHook] | None = None,
+        agent_profiles: list[AgentProfile] | None = None,
     ) -> None:
         self.provider = provider
         self.system_prompt = system_prompt
@@ -106,6 +107,7 @@ class Agent:
         )
         self.enable_suggestions = enable_suggestions
         self.hooks = list(hooks or [])
+        self.agent_profiles: dict[str, AgentProfile] = {p.name: p for p in (agent_profiles or [])}
 
         self.registry = ToolRegistry(tools)
         if self.enable_memory_tools and self.memory.long_term is not None:
@@ -118,7 +120,7 @@ class Agent:
 
         if self.enable_subagent and self.context.depth < self.max_depth:
             if self.registry.get("run_subagent") is None:
-                self.registry.register(create_subagent_tool())
+                self.registry.register(create_subagent_tool(list(self.agent_profiles.values())))
 
         self.session_record = self._init_or_load_session(session_id)
 
@@ -193,7 +195,10 @@ class Agent:
         await self._emit_hook("on_tool_start", self.context, run_record.run_id, step_index, tool_call)
         tool_obj = self.registry.get(tool_call.name)
 
-        if tool_obj is not None and tool_obj.is_subagent_tool:
+        deny_reason = await self._check_tool_guards(tool_call, tool_obj, run_record.run_id, step_index)
+        if deny_reason is not None:
+            execution = self._denied_execution(tool_call, deny_reason)
+        elif tool_obj is not None and tool_obj.is_subagent_tool:
             execution = await self._execute_subagent_call(
                 tool_call=tool_call,
                 run_record=run_record,
@@ -205,6 +210,40 @@ class Agent:
 
         await self._emit_hook("on_tool_end", self.context, run_record.run_id, step_index, execution)
         return execution
+
+    async def _check_tool_guards(
+        self,
+        tool_call: ToolCall,
+        tool_obj: Tool | None,
+        run_id: str,
+        step_index: int,
+    ) -> str | None:
+        for hook in self.hooks:
+            guard = getattr(hook, "before_tool", None)
+            if guard is None:
+                continue
+            reason = await guard(self.context, run_id, step_index, tool_call, tool_obj)
+            if reason:
+                return reason
+        return None
+
+    def _denied_execution(self, tool_call: ToolCall, reason: str) -> ToolExecutionRecord:
+        now = utc_now_iso()
+        output = f"Tool call denied: {reason}"
+        return ToolExecutionRecord(
+            tool_call_id=tool_call.id,
+            tool_name=tool_call.name,
+            raw_arguments=tool_call.raw_arguments,
+            parsed_arguments=tool_call.parsed_arguments,
+            output=output,
+            output_chars=len(output),
+            is_error=True,
+            error_type="ToolDenied",
+            error_message=reason,
+            started_at=now,
+            ended_at=now,
+            duration_ms=0.0,
+        )
 
     async def _execute_subagent_call(
         self,
@@ -260,7 +299,20 @@ class Agent:
                 parsed_args=raw_dict,
             )
 
-        child_name = args.agent_name or f"subagent_{step_index}_{tool_call.id[-4:]}"
+        profile: AgentProfile | None = None
+        if args.profile:
+            profile = self.agent_profiles.get(args.profile)
+            if profile is None:
+                available = ", ".join(self.agent_profiles) or "none"
+                return _err(
+                    "UnknownProfile",
+                    f"Unknown sub-agent profile '{args.profile}'. Available: {available}.",
+                    parsed_args=raw_dict,
+                )
+
+        child_name = args.agent_name or (
+            f"{profile.name}_{tool_call.id[-4:]}" if profile else f"subagent_{step_index}_{tool_call.id[-4:]}"
+        )
         parent_ref = ParentRef(
             agent_name=self.context.agent_name,
             session_id=self.session_record.session_id,
@@ -277,8 +329,12 @@ class Agent:
 
         # Build isolated child tool registry preserving privilege boundaries
         can_spawn_more = child_depth < self.max_depth
+        allowed_names = args.allowed_tools
+        if profile is not None:
+            profile_tools = profile.select_tools(self.registry.list_tools())
+            allowed_names = [n for n in profile_tools if allowed_names is None or n in allowed_names]
         child_registry = self.registry.subset(
-            allowed_names=args.allowed_tools,
+            allowed_names=allowed_names,
             exclude_subagent=not can_spawn_more,
         )
         if self.subagent_long_term_mode == "none":
@@ -310,13 +366,17 @@ class Agent:
 
         child_agent = Agent(
             provider=self.subagent_provider or self.provider,
-            system_prompt=args.system_prompt or DEFAULT_SUBAGENT_SYSTEM_PROMPT,
+            system_prompt=(
+                args.system_prompt
+                or (profile.system_prompt if profile else None)
+                or DEFAULT_SUBAGENT_SYSTEM_PROMPT
+            ),
             tools=child_registry.list_tools(),
             memory=child_memory,
             session_store=self.session_store if self.save_subagent_sessions else None,
             agent_name=child_name,
             context=child_ctx,
-            max_steps=self.subagent_max_steps,
+            max_steps=(profile.max_steps if profile and profile.max_steps else self.subagent_max_steps),
             enable_subagent=can_spawn_more,
             max_depth=self.max_depth,
             subagent_max_steps=self.subagent_max_steps,
@@ -328,6 +388,7 @@ class Agent:
             record_input_messages=self.record_input_messages,
             raise_on_error=False,
             hooks=self.hooks,
+            agent_profiles=list(self.agent_profiles.values()),
         )
 
         child_prompt = args.task

@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from ..tools.base import Tool, tool
 from ..types import utc_now_iso
-from .base import Plugin, PluginPermissions, safe_resolve_path
+from .base import AssembleRequest, Plugin, PluginPermissions, safe_resolve_path
 
 DEFAULT_GITHUB_CLIENT_ID = os.environ.get("MINI_AGENT_GITHUB_CLIENT_ID", "").strip()
 _IGNORED_DIRS = {
@@ -521,6 +521,14 @@ class GitHubWorkspacePlugin(Plugin):
         self.auth_manager = auth_manager
         self.active_repo_ids = list(active_repo_ids) if active_repo_ids is not None else None
         self._transport = transport
+
+    def for_request(self, request: AssembleRequest) -> GitHubWorkspacePlugin:
+        return GitHubWorkspacePlugin(
+            repo_manager=RepoManager(request.permissions.repos_dir, transport=self.repo_manager._transport),
+            auth_manager=self.auth_manager,
+            active_repo_ids=request.active_repos,
+            transport=self._transport,
+        )
 
     def _selected_repos(self, filter_ids: list[str] | None = None) -> list[RepoEntry]:
         all_repos = self.repo_manager.list_repos()

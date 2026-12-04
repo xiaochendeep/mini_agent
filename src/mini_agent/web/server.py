@@ -1,31 +1,42 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
+import re
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import Body, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from ..agent import Agent, DEFAULT_SYSTEM_PROMPT
 from ..analytics import compute_usage_analytics
-from ..hooks import AgentHook
+from ..hooks import AgentHook, ApprovalBroker, ApprovalHook, ApprovalMode, ApprovalRequest
 from ..llm.base import LLMProvider
 from ..llm.openai_compat import OpenAICompatibleProvider
+from ..mcp.config import McpServerConfig, load_mcp_servers_file, mask_secrets, restore_masked
+from ..mcp.hub import McpHub, format_exception
 from ..memory.long_term import JsonLongTermMemory
 from ..memory.manager import MemoryManager
 from ..memory.short_term import ShortTermMemory
 from ..models_catalog import CacheStrategy, list_builtin_profiles, resolve_model_profile
 from ..personalization import PersonalizationConfig
-from ..plugins.base import Plugin, PluginPermissions, safe_resolve_path
+from ..plugins.agent_profiles import AgentProfilePlugin
+from ..plugins.base import AssembleRequest, PluginPermissions, safe_resolve_path
 from ..plugins.data_analysis import DataAnalysisPlugin
 from ..plugins.github_repos import GitHubAuthManager, GitHubWorkspacePlugin, RepoManager
+from ..plugins.grafana import GrafanaPlugin
+from ..plugins.manager import PluginManager
+from ..plugins.mcp_plugin import McpPlugin
+from ..plugins.multicloud import MultiCloudPlugin
 from ..plugins.office import ExcelPlugin, PdfPlugin, PptPlugin, WordPlugin
+from ..plugins.workspace import WorkspacePlugin
 from ..session.store import JsonFileSessionStore
 from ..types import (
     AgentContext,
@@ -97,11 +108,22 @@ class RuntimeConfig(BaseModel):
             "word": True,
             "pdf": True,
             "ppt": True,
+            "workspace": True,
+            "mcp": True,
+            "agent_profiles": True,
+            "grafana": False,
+            "multicloud": False,
         }
     )
     github_client_id: str = Field(
         default_factory=lambda: os.environ.get("MINI_AGENT_GITHUB_CLIENT_ID", "")
     )
+
+    # v3 Plugin configs (MCP / Grafana / multi-cloud ...) & tool approval policy
+    plugin_configs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    approval_mode: ApprovalMode = "ask"
+    approval_min_risk: Literal["write", "destructive"] = "write"
+    approval_timeout_s: float = 120.0
 
 
 class ChatStreamRequest(BaseModel):
@@ -164,6 +186,19 @@ class WorkspaceProjectsRequest(BaseModel):
 
 class PluginToggleRequest(BaseModel):
     enabled: bool
+
+
+class McpServerUpsertRequest(BaseModel):
+    name: str
+    config: dict[str, Any]
+
+
+class ApprovalDecisionRequest(BaseModel):
+    approved: bool
+    reason: str = ""
+
+
+_SERVER_NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
 
 
 class SSEAgentHook(AgentHook):
@@ -352,6 +387,7 @@ def _safe_config_view(cfg: RuntimeConfig) -> dict[str, Any]:
         data["api_key_masked"] = ""
     data["has_api_key"] = bool(data.get("api_key"))
     data["api_key"] = ""
+    data["plugin_configs"] = mask_secrets(data.get("plugin_configs") or {})
     active_model = cfg.model if cfg.provider_mode == "openai_compat" else "gemini-demo-mock"
     data["resolved_profile"] = resolve_model_profile(
         active_model,
@@ -376,7 +412,18 @@ def create_app(
     data_dir: str | Path | None = None,
     initial_config: RuntimeConfig | None = None,
 ) -> FastAPI:
-    app = FastAPI(title="mini_agent Web UI", version="0.2.0")
+    @contextlib.asynccontextmanager
+    async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
+        manager: PluginManager = app_.state.plugin_manager
+        warmup = asyncio.create_task(manager.start_enabled())
+        try:
+            yield
+        finally:
+            if not warmup.done():
+                warmup.cancel()
+            await manager.stop_all()
+
+    app = FastAPI(title="mini_agent Web UI", version="0.3.0", lifespan=lifespan)
 
     base_data = Path(data_dir or os.environ.get("MINI_AGENT_DATA_DIR", "."))
     config_path = base_data / "config.json"
@@ -428,20 +475,56 @@ def create_app(
             repos_dir=Path(c.repos_dir),
         )
 
-    def _build_plugins(active_repos: list[str] | None = None) -> list[Plugin]:
-        repo_mgr = _get_repo_manager()
-        return [
-            GitHubWorkspacePlugin(
-                repo_manager=repo_mgr,
-                auth_manager=app.state.github_auth,
-                active_repo_ids=active_repos,
-            ),
-            DataAnalysisPlugin(),
-            ExcelPlugin(),
-            WordPlugin(),
-            PdfPlugin(),
-            PptPlugin(),
-        ]
+    manager = PluginManager(
+        permissions_provider=_get_permissions,
+        enabled_provider=lambda: app.state.config.enabled_plugins,
+        config_provider=lambda pid: app.state.config.plugin_configs.get(pid, {}),
+        data_dir=base_data,
+        mcp_hub=McpHub(log_dir=base_data / "logs"),
+    )
+    for plugin in (
+        GitHubWorkspacePlugin(repo_manager=_get_repo_manager(), auth_manager=app.state.github_auth),
+        DataAnalysisPlugin(),
+        ExcelPlugin(),
+        WordPlugin(),
+        PdfPlugin(),
+        PptPlugin(),
+        WorkspacePlugin(),
+        McpPlugin(),
+        GrafanaPlugin(),
+        MultiCloudPlugin(),
+        AgentProfilePlugin(),
+    ):
+        manager.register(plugin)
+    manager.discover_entry_points()
+    app.state.plugin_manager = manager
+    app.state.approvals = ApprovalBroker()
+    app.state.background_tasks = set()
+
+    def _spawn(coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        app.state.background_tasks.add(task)
+        task.add_done_callback(app.state.background_tasks.discard)
+
+    def _require_plugin(plugin_id: str):
+        plugin = manager.get(plugin_id)
+        if plugin is None:
+            raise HTTPException(status_code=404, detail=f"Plugin '{plugin_id}' not found")
+        return plugin
+
+    def _save_plugin_config(plugin_id: str, raw: dict[str, Any]) -> None:
+        c: RuntimeConfig = app.state.config
+        c.plugin_configs[plugin_id] = raw
+        _save_config_file(app.state.config_path, c)
+
+    def _mcp_raw_config() -> dict[str, Any]:
+        raw = dict(app.state.config.plugin_configs.get("mcp", {}))
+        raw.setdefault("servers", {})
+        return raw
+
+    def _mcp_servers_file() -> Path:
+        raw_path = _mcp_raw_config().get("servers_file") or os.environ.get("MINI_AGENT_MCP_CONFIG")
+        return Path(raw_path).expanduser() if raw_path else base_data / "mcp_servers.json"
 
     if STATIC_DIR.exists():
         app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -461,6 +544,8 @@ def create_app(
         for key, value in payload.items():
             if key == "api_key" and (value is None or value == ""):
                 continue
+            if key == "plugin_configs":
+                value = restore_masked(value, merged.get("plugin_configs"))
             if key in merged:
                 merged[key] = value
         app.state.config = RuntimeConfig.model_validate(merged)
@@ -487,29 +572,140 @@ def create_app(
 
     @app.get("/api/plugins")
     async def list_plugins() -> list[dict[str, Any]]:
-        c: RuntimeConfig = app.state.config
-        perms = _get_permissions()
-        out = []
-        for p in _build_plugins():
-            tools = p.get_tools(perms)
-            out.append(
-                {
-                    "id": p.id,
-                    "name": p.name,
-                    "description": p.description,
-                    "category": p.category,
-                    "enabled": bool(c.enabled_plugins.get(p.id, True)),
-                    "tools": [t.name for t in tools],
-                }
-            )
-        return out
+        return manager.describe_all()
 
     @app.post("/api/plugins/{plugin_id}/toggle")
     async def toggle_plugin(plugin_id: str, req: PluginToggleRequest) -> dict[str, Any]:
+        _require_plugin(plugin_id)
         c: RuntimeConfig = app.state.config
         c.enabled_plugins[plugin_id] = req.enabled
         _save_config_file(app.state.config_path, c)
+        if req.enabled:
+            _spawn(manager.ensure_started(plugin_id))
+        else:
+            await manager.stop(plugin_id)
         return {"plugin_id": plugin_id, "enabled": req.enabled}
+
+    @app.get("/api/plugins/{plugin_id}/config")
+    async def get_plugin_config(plugin_id: str) -> dict[str, Any]:
+        plugin = _require_plugin(plugin_id)
+        if plugin.config_model is None:
+            raise HTTPException(status_code=400, detail=f"Plugin '{plugin_id}' has no configuration")
+        try:
+            value = manager.validate_config(plugin).model_dump(mode="json")
+        except ValidationError:
+            value = app.state.config.plugin_configs.get(plugin_id, {})
+        return {
+            "plugin_id": plugin_id,
+            "schema": manager.config_schema(plugin),
+            "value": mask_secrets(value),
+        }
+
+    @app.put("/api/plugins/{plugin_id}/config")
+    async def put_plugin_config(plugin_id: str, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+        plugin = _require_plugin(plugin_id)
+        if plugin.config_model is None:
+            raise HTTPException(status_code=400, detail=f"Plugin '{plugin_id}' has no configuration")
+        raw = restore_masked(payload, app.state.config.plugin_configs.get(plugin_id, {}))
+        try:
+            validated = manager.validate_config(plugin, raw)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=json.loads(exc.json()))
+        _save_plugin_config(plugin_id, validated.model_dump(mode="json"))
+        await manager.stop(plugin_id)
+        if manager.is_enabled(plugin_id):
+            _spawn(manager.ensure_started(plugin_id))
+        return {"plugin_id": plugin_id, "value": mask_secrets(validated.model_dump(mode="json"))}
+
+    @app.get("/api/plugins/{plugin_id}/health")
+    async def plugin_health(plugin_id: str) -> dict[str, Any]:
+        _require_plugin(plugin_id)
+        return manager.health(plugin_id).model_dump()
+
+    @app.post("/api/plugins/{plugin_id}/restart")
+    async def restart_plugin(plugin_id: str) -> dict[str, Any]:
+        _require_plugin(plugin_id)
+        await manager.reconfigure(plugin_id)
+        return manager.describe(plugin_id)
+
+    # --- MCP server management (backed by the `mcp` plugin config) ---
+    @app.get("/api/mcp/servers")
+    async def list_mcp_servers() -> dict[str, Any]:
+        raw = _mcp_raw_config()
+        file_path = _mcp_servers_file()
+        try:
+            file_servers = {n: c.model_dump(mode="json") for n, c in load_mcp_servers_file(file_path).items()}
+        except Exception as exc:
+            file_servers = {"__error__": {"description": format_exception(exc)}}
+        return {
+            "servers": mask_secrets(raw["servers"]),
+            "file": str(file_path),
+            "file_servers": mask_secrets(file_servers),
+            "status": {
+                k.split(":", 1)[1]: v for k, v in manager.mcp_hub.status().items() if k.startswith("mcp:")
+            },
+        }
+
+    @app.post("/api/mcp/servers")
+    async def upsert_mcp_server(req: McpServerUpsertRequest) -> dict[str, Any]:
+        if not _SERVER_NAME_RE.match(req.name):
+            raise HTTPException(status_code=400, detail="Server name must match [A-Za-z0-9_-]{1,40}")
+        raw = _mcp_raw_config()
+        merged = restore_masked(req.config, raw["servers"].get(req.name))
+        try:
+            cfg = McpServerConfig.model_validate(merged)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=json.loads(exc.json()))
+        if cfg.transport == "stdio" and not cfg.command:
+            raise HTTPException(status_code=400, detail="stdio server requires 'command'")
+        if cfg.transport != "stdio" and not cfg.url:
+            raise HTTPException(status_code=400, detail=f"{cfg.transport} server requires 'url'")
+        raw["servers"] = {**raw["servers"], req.name: cfg.model_dump(mode="json", exclude_defaults=True)}
+        _save_plugin_config("mcp", raw)
+        await manager.stop("mcp")
+        if manager.is_enabled("mcp"):
+            _spawn(manager.ensure_started("mcp"))
+        return {"name": req.name, "config": mask_secrets(raw["servers"][req.name])}
+
+    @app.delete("/api/mcp/servers/{name}")
+    async def delete_mcp_server(name: str) -> dict[str, bool]:
+        raw = _mcp_raw_config()
+        if name not in raw["servers"]:
+            raise HTTPException(status_code=404, detail="MCP server not found")
+        raw["servers"] = {k: v for k, v in raw["servers"].items() if k != name}
+        _save_plugin_config("mcp", raw)
+        await manager.stop("mcp")
+        return {"deleted": True}
+
+    @app.post("/api/mcp/servers/{name}/test")
+    async def test_mcp_server(name: str, payload: dict[str, Any] | None = Body(default=None)) -> dict[str, Any]:
+        raw = _mcp_raw_config()
+        stored = raw["servers"].get(name)
+        if payload:
+            source = restore_masked(payload, stored)
+        elif stored is not None:
+            source = stored
+        else:
+            from_file = load_mcp_servers_file(_mcp_servers_file())
+            if name not in from_file:
+                raise HTTPException(status_code=404, detail="MCP server not found")
+            source = from_file[name].model_dump()
+        try:
+            cfg = McpServerConfig.model_validate(source)
+        except ValidationError as exc:
+            raise HTTPException(status_code=422, detail=json.loads(exc.json()))
+        return await manager.mcp_hub.probe(cfg, key=f"mcp:{name}")
+
+    # --- Tool approvals ---
+    @app.get("/api/approvals")
+    async def list_approvals() -> list[dict[str, Any]]:
+        return [r.model_dump() for r in app.state.approvals.pending()]
+
+    @app.post("/api/approvals/{approval_id}")
+    async def decide_approval(approval_id: str, req: ApprovalDecisionRequest) -> dict[str, Any]:
+        if not app.state.approvals.resolve(approval_id, req.approved, req.reason):
+            raise HTTPException(status_code=404, detail="Approval request not found or already resolved")
+        return {"approval_id": approval_id, "approved": req.approved}
 
     # --- GitHub Auth & Remote Repos ---
     @app.get("/api/github/status")
@@ -762,10 +958,23 @@ def create_app(
 
         # Assemble active tools (built-in demo tools + enabled plugins)
         tools = build_demo_tools()
-        perms = _get_permissions()
-        for plugin in _build_plugins(active_repos=active_repos):
-            if active_cfg.enabled_plugins.get(plugin.id, True):
-                tools.extend(plugin.get_tools(perms))
+        assembled = await manager.assemble(
+            AssembleRequest(permissions=_get_permissions(), active_repos=active_repos),
+            reserved_names={t.name for t in tools},
+        )
+        tools.extend(assembled.tools)
+
+        async def _notify_approval(approval: ApprovalRequest) -> None:
+            await queue.put({"event": "approval_required", "data": approval.model_dump()})
+
+        approval_hook = ApprovalHook(
+            broker=app.state.approvals,
+            mode=active_cfg.approval_mode,
+            min_risk=active_cfg.approval_min_risk,
+            timeout=active_cfg.approval_timeout_s,
+            notify=_notify_approval,
+            session_id=session_id,
+        )
 
         enable_subagent = (
             req.enable_subagent
@@ -805,6 +1014,9 @@ def create_app(
                     "Use list_repo_tree, search_code, read_repo_file, write_repo_file, and edit_repo_file across all of them:\n"
                     + "\n".join(mounted_lines)
                 )
+        plugin_prompt = assembled.system_prompt_suffix()
+        if plugin_prompt:
+            effective_system_prompt = f"{effective_system_prompt}\n\n{plugin_prompt}"
 
         agent = Agent(
             provider=provider,
@@ -825,7 +1037,8 @@ def create_app(
             cache_strategy=active_cfg.custom_cache_strategy,
             personalization=active_cfg.personalization,
             enable_suggestions=active_cfg.enable_suggestions,
-            hooks=[sse_hook],
+            hooks=[sse_hook, approval_hook, *assembled.hooks],
+            agent_profiles=assembled.agent_profiles,
         )
 
         if req.active_repos is not None:

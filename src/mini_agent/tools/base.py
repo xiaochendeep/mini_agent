@@ -2,10 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import re
 from collections.abc import Callable
-from typing import Any, get_type_hints, overload
+from typing import Any, Literal, get_type_hints, overload
 
 from pydantic import BaseModel, Field, create_model
+
+ToolRisk = Literal["read", "write", "destructive"]
+RISK_ORDER: dict[str, int] = {"read": 0, "write": 1, "destructive": 2}
+
+
+def risk_at_least(risk: str, threshold: str) -> bool:
+    return RISK_ORDER.get(risk, 2) >= RISK_ORDER.get(threshold, 2)
+
+
+_TOOL_NAME_RE = re.compile(r"[^a-zA-Z0-9_-]")
+
+
+def sanitize_tool_name(name: str) -> str:
+    """Coerce a name into the OpenAI function-name charset (max 64 chars)."""
+    return _TOOL_NAME_RE.sub("_", name)[:64]
 
 
 def _clean_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -37,6 +53,7 @@ class Tool:
         parameters_model: type[BaseModel],
         timeout: float = 30.0,
         is_subagent_tool: bool = False,
+        risk: ToolRisk = "read",
     ) -> None:
         self.name = name
         self.description = description
@@ -44,7 +61,15 @@ class Tool:
         self.parameters_model = parameters_model
         self.timeout = timeout
         self.is_subagent_tool = is_subagent_tool
+        self.risk: ToolRisk = risk
         self._is_async = inspect.iscoroutinefunction(func)
+
+    def renamed(self, new_name: str) -> Tool:
+        """Return a shallow copy exposed under a different name."""
+        clone = object.__new__(type(self))
+        clone.__dict__.update(self.__dict__)
+        clone.name = new_name
+        return clone
 
     def to_openai_schema(self) -> dict[str, Any]:
         """Return OpenAI function-calling schema."""
@@ -70,6 +95,68 @@ class Tool:
             if self._is_async:
                 return await self.func(**kwargs)
             return await asyncio.to_thread(self.func, **kwargs)
+
+        if self.timeout and self.timeout > 0:
+            return await asyncio.wait_for(_call(), timeout=self.timeout)
+        return await _call()
+
+
+class _PassthroughArgs(BaseModel):
+    model_config = {"extra": "allow"}
+
+
+class JsonSchemaTool(Tool):
+    """Tool described by a raw JSON Schema (e.g. MCP tools) instead of a Pydantic model.
+
+    `func` receives the argument dict as a single positional parameter.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        description: str,
+        func: Callable[[dict[str, Any]], Any],
+        input_schema: dict[str, Any] | None = None,
+        timeout: float = 60.0,
+        risk: ToolRisk = "read",
+    ) -> None:
+        super().__init__(
+            name=name,
+            description=description,
+            func=func,
+            parameters_model=_PassthroughArgs,
+            timeout=timeout,
+            risk=risk,
+        )
+        schema = dict(input_schema or {})
+        schema.setdefault("type", "object")
+        schema.setdefault("properties", {})
+        self.input_schema = _clean_json_schema(schema)
+
+    def to_openai_schema(self) -> dict[str, Any]:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.input_schema,
+            },
+        }
+
+    def _check_arguments(self, arguments: dict[str, Any]) -> None:
+        if not isinstance(arguments, dict):
+            raise ValueError(f"Expected JSON object arguments, got {type(arguments).__name__}")
+        missing = [k for k in self.input_schema.get("required", []) if k not in arguments]
+        if missing:
+            raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
+
+    async def invoke(self, arguments: dict[str, Any]) -> Any:
+        self._check_arguments(arguments)
+
+        async def _call() -> Any:
+            if self._is_async:
+                return await self.func(arguments)
+            return await asyncio.to_thread(self.func, arguments)
 
         if self.timeout and self.timeout > 0:
             return await asyncio.wait_for(_call(), timeout=self.timeout)
@@ -111,6 +198,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     timeout: float = 30.0,
+    risk: ToolRisk = "read",
 ) -> Callable[[Callable[..., Any]], Tool]: ...
 
 
@@ -120,6 +208,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     timeout: float = 30.0,
+    risk: ToolRisk = "read",
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
     """Decorator converting a typed Python function into a mini_agent Tool."""
 
@@ -134,6 +223,7 @@ def tool(
             func=fn,
             parameters_model=params_model,
             timeout=timeout,
+            risk=risk,
         )
 
     if func is not None:

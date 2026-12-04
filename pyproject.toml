@@ -26,13 +26,21 @@ plugins = [
     "pypdf>=5.0.0",
     "fpdf2>=2.7.9",
 ]
+mcp = [
+    "mcp>=2.0",
+]
 dev = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.24.0",
+    "mcp>=2.0",
 ]
 
 [project.scripts]
 mini-agent-ui = "mini_agent.web.server:main"
+
+# Third-party plugins register a Plugin subclass (or zero-arg factory) here, e.g.:
+# [project.entry-points."mini_agent.plugins"]
+# my_plugin = "my_package.plugin:MyPlugin"
 
 [tool.setuptools.packages.find]
 where = ["src"]
