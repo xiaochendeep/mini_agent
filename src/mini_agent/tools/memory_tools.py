@@ -16,8 +16,7 @@ def create_memory_tools(
 
     @tool(
         name="search_memory",
-        description="Search persistent long-term memory for user preferences, facts, or prior notes.",
-    )
+        description="Search persistent long-term memory for user preferences, facts, or prior notes.", risk="read")
     def search_memory(
         query: str,
         limit: int = 5,
@@ -42,8 +41,7 @@ def create_memory_tools(
 
         @tool(
             name="save_memory",
-            description="Save an important fact, user preference, or reusable conclusion into persistent long-term memory.",
-        )
+            description="Save an important fact, user preference, or reusable conclusion into persistent long-term memory.", risk="write")
         def save_memory(
             content: str,
             category: str = "general",

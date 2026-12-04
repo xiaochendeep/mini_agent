@@ -6,6 +6,8 @@ import re
 from collections.abc import Callable
 from typing import Any, Literal, get_type_hints, overload
 
+from .process import invoke_sync
+
 from pydantic import BaseModel, Field, create_model
 
 ToolRisk = Literal["read", "write", "destructive"]
@@ -53,7 +55,7 @@ class Tool:
         parameters_model: type[BaseModel],
         timeout: float = 30.0,
         is_subagent_tool: bool = False,
-        risk: ToolRisk = "read",
+        risk: ToolRisk | None = None,
     ) -> None:
         self.name = name
         self.description = description
@@ -61,8 +63,12 @@ class Tool:
         self.parameters_model = parameters_model
         self.timeout = timeout
         self.is_subagent_tool = is_subagent_tool
-        self.risk: ToolRisk = risk
+        self.risk = risk
         self._is_async = inspect.iscoroutinefunction(func)
+
+    def require_risk(self) -> None:
+        if self.risk not in RISK_ORDER:
+            raise PermissionError(f"Tool '{self.name}' has no valid explicit risk declaration")
 
     def renamed(self, new_name: str) -> Tool:
         """Return a shallow copy exposed under a different name."""
@@ -85,6 +91,7 @@ class Tool:
 
     async def invoke(self, arguments: dict[str, Any]) -> Any:
         """Validate arguments and execute the wrapped sync/async function with timeout."""
+        self.require_risk()
         validated = self.parameters_model.model_validate(arguments)
         kwargs = {
             field_name: getattr(validated, field_name)
@@ -94,7 +101,7 @@ class Tool:
         async def _call() -> Any:
             if self._is_async:
                 return await self.func(**kwargs)
-            return await asyncio.to_thread(self.func, **kwargs)
+            return await invoke_sync(self.func, **kwargs)
 
         if self.timeout and self.timeout > 0:
             return await asyncio.wait_for(_call(), timeout=self.timeout)
@@ -118,7 +125,7 @@ class JsonSchemaTool(Tool):
         func: Callable[[dict[str, Any]], Any],
         input_schema: dict[str, Any] | None = None,
         timeout: float = 60.0,
-        risk: ToolRisk = "read",
+        risk: ToolRisk | None = None,
     ) -> None:
         super().__init__(
             name=name,
@@ -151,12 +158,13 @@ class JsonSchemaTool(Tool):
             raise ValueError(f"Missing required argument(s): {', '.join(missing)}")
 
     async def invoke(self, arguments: dict[str, Any]) -> Any:
+        self.require_risk()
         self._check_arguments(arguments)
 
         async def _call() -> Any:
             if self._is_async:
                 return await self.func(arguments)
-            return await asyncio.to_thread(self.func, arguments)
+            return await invoke_sync(self.func, arguments)
 
         if self.timeout and self.timeout > 0:
             return await asyncio.wait_for(_call(), timeout=self.timeout)
@@ -198,7 +206,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     timeout: float = 30.0,
-    risk: ToolRisk = "read",
+    risk: ToolRisk | None = None,
 ) -> Callable[[Callable[..., Any]], Tool]: ...
 
 
@@ -208,7 +216,7 @@ def tool(
     name: str | None = None,
     description: str | None = None,
     timeout: float = 30.0,
-    risk: ToolRisk = "read",
+    risk: ToolRisk | None = None,
 ) -> Tool | Callable[[Callable[..., Any]], Tool]:
     """Decorator converting a typed Python function into a mini_agent Tool."""
 

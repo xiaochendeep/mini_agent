@@ -46,8 +46,7 @@ class DataAnalysisPlugin(Plugin):
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
         @tool(
             name="analyze_table",
-            description="Compute summary statistics, missing counts, and optional group-by aggregation on a CSV, JSON, or XLSX table.",
-        )
+            description="Compute summary statistics, missing counts, and optional group-by aggregation on a CSV, JSON, or XLSX table.", risk="read")
         def analyze_table(
             path: str,
             sheet_name: str | None = None,
@@ -141,8 +140,7 @@ class DataAnalysisPlugin(Plugin):
 
             @tool(
                 name="generate_chart_svg",
-                description="Generate a clean Material-styled SVG bar chart into exports_dir.",
-            )
+                description="Generate a clean Material-styled SVG bar chart into exports_dir.", risk="write")
             def generate_chart_svg(
                 filename: str,
                 title: str,

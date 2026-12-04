@@ -24,7 +24,7 @@ def test_infer_risk_prefers_annotations_then_name_heuristic():
     assert infer_risk(SimpleNamespace(name="tag_it", annotations=_ann(ro=True))) == "read"
     assert infer_risk(SimpleNamespace(name="list_x", annotations=_ann(destructive=True))) == "destructive"
     assert infer_risk(SimpleNamespace(name="get_x", annotations=_ann(destructive=False))) == "write"
-    assert infer_risk(SimpleNamespace(name="DescribeInstances", annotations=None)) == "read"
+    assert infer_risk(SimpleNamespace(name="DescribeInstances", annotations=None)) == "write"
     assert infer_risk(SimpleNamespace(name="terminate_instances", annotations=None)) == "destructive"
     assert infer_risk(SimpleNamespace(name="ecs_delete_disk", annotations=None)) == "destructive"
     assert infer_risk(SimpleNamespace(name="create_bucket", annotations=None)) == "write"

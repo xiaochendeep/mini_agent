@@ -1,4 +1,5 @@
-FROM python:3.13-slim
+ARG BASE_IMAGE=python:3.13-slim
+FROM ${BASE_IMAGE}
 WORKDIR /app
 COPY pyproject.toml README.md ./
 COPY src ./src

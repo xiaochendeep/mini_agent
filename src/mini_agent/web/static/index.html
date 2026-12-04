@@ -100,6 +100,7 @@
           </button>
         </div>
       </header>
+      <div id="runtime-status" class="runtime-status" role="status"></div>
 
       <div class="workspace-body">
         <!-- Center Chat Canvas -->
@@ -121,7 +122,7 @@
                   <button class="starter-card" data-prompt="并行调研并对比 mini_agent 的记忆与子Agent设计">
                     <div class="starter-icon">⚡</div>
                     <div class="starter-title">并行通用子 Agent</div>
-                    <div class="starter-desc">主 Agent 同时派发 2 个隔离上下文子 Agent 协同调研并汇总</div>
+                    <div class="starter-desc">主 Agent 派发隔离上下文子 Agent，受控执行并汇总结果</div>
                   </button>
                   <button class="starter-card" data-prompt="搜索当前已挂载代码库里的 class Agent 并总结核心入口">
                     <div class="starter-icon">🧩</div>
@@ -214,7 +215,7 @@
               </div>
             </div>
             <div class="composer-footnote">
-              每步思考、工具执行、子 Agent 轨迹、80% 压缩与 Token/Cache 明细均自动原子落盘至 JSON。
+              会话、任务事件与用量保存至 SQLite，原有 JSON 数据保留。
             </div>
           </div>
         </section>

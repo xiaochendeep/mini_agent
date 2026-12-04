@@ -28,7 +28,7 @@ class McpToolError(RuntimeError):
 
 
 def infer_risk(mcp_tool: Any, overrides: dict[str, ToolRisk] | None = None) -> ToolRisk:
-    """Map MCP tool annotations to a risk level, falling back to a verb heuristic on the name."""
+    """Use explicit hints/host overrides; names may increase risk but never grant read access."""
     name = getattr(mcp_tool, "name", "")
     if overrides and name in overrides:
         return overrides[name]
@@ -44,8 +44,6 @@ def infer_risk(mcp_tool: Any, overrides: dict[str, ToolRisk] | None = None) -> T
     words = [w.lower() for w in _WORD_SPLIT.split(name) if w]
     if words and words[0] in _DESTRUCTIVE_VERBS:
         return "destructive"
-    if words and words[0] in _READ_VERBS:
-        return "read"
     if any(w in _DESTRUCTIVE_VERBS for w in words):
         return "destructive"
     return "write"

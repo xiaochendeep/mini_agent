@@ -7,13 +7,13 @@ import pytest
 from mini_agent import ToolCall, ToolRegistry, tool
 
 
-@tool
+@tool(risk="read")
 def add(a: int, b: int = 10) -> int:
     """Add two integers."""
     return a + b
 
 
-@tool(name="async_echo", timeout=0.05)
+@tool(name="async_echo", timeout=0.05, risk="read")
 async def slow_or_echo(text: str, delay: float = 0.0) -> dict[str, str]:
     """Echo text after optional delay."""
     if delay > 0:
@@ -21,7 +21,7 @@ async def slow_or_echo(text: str, delay: float = 0.0) -> dict[str, str]:
     return {"echo": text}
 
 
-@tool
+@tool(risk="read")
 def explode(reason: str) -> str:
     """Always raises ValueError."""
     raise ValueError(reason)

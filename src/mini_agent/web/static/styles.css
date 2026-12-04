@@ -1144,3 +1144,7 @@ html, body {
   .settings-shell { flex-direction: column; height: 92vh; }
   .settings-nav { width: 100%; min-width: 0; flex-direction: row; overflow-x: auto; border-right: none; border-bottom: 1px solid var(--border-subtle); }
 }
+
+/* Keep cancellation reachable above the mobile inspector and outside approval cards. */
+.runtime-status:not(:empty) { position: relative; z-index: 40; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; background: var(--bg-canvas); max-height: 130px; overflow: auto; }
+.runtime-status > span { display: inline-flex; align-items: center; gap: 8px; }

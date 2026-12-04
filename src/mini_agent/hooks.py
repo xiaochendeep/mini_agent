@@ -200,6 +200,8 @@ ApprovalMode = Literal["ask", "auto", "deny"]
 class ApprovalRequest(BaseModel):
     approval_id: str = Field(default_factory=lambda: new_id("appr"))
     session_id: str | None = None
+    task_id: str | None = None
+    run_id: str = ""
     agent_name: str = ""
     depth: int = 0
     tool_call_id: str
@@ -213,8 +215,9 @@ class ApprovalRequest(BaseModel):
 class ApprovalBroker:
     """Holds pending human approvals; `resolve` is called from the API layer."""
 
-    def __init__(self) -> None:
+    def __init__(self, audit=None) -> None:
         self._pending: dict[str, tuple[ApprovalRequest, asyncio.Future[tuple[bool, str]]]] = {}
+        self.audit = audit
 
     def pending(self) -> list[ApprovalRequest]:
         return [req for req, _ in self._pending.values()]
@@ -228,15 +231,21 @@ class ApprovalBroker:
             return False, f"approval timed out after {timeout:.0f}s"
         finally:
             self._pending.pop(req.approval_id, None)
+            if self.audit:
+                self.audit(req, "approval_closed", {})
 
     def resolve(self, approval_id: str, approved: bool, reason: str = "") -> bool:
         entry = self._pending.get(approval_id)
         if entry is None:
             return False
-        _, fut = entry
+        req, fut = entry
         if not fut.done():
+            self._pending.pop(approval_id, None)
+            if self.audit:
+                self.audit(req, "approval_decision", {"approved": approved, "reason": reason})
             fut.get_loop().call_soon_threadsafe(_set_future_result, fut, (approved, reason))
-        return True
+            return True
+        return False
 
 
 def _set_future_result(fut: asyncio.Future[tuple[bool, str]], value: tuple[bool, str]) -> None:
@@ -259,6 +268,7 @@ class ApprovalHook(AgentHook):
         timeout: float = 120.0,
         notify: Callable[[ApprovalRequest], Awaitable[None]] | None = None,
         session_id: str | None = None,
+        task_id: str | None = None,
     ) -> None:
         self.broker = broker or ApprovalBroker()
         self.mode = mode
@@ -266,6 +276,7 @@ class ApprovalHook(AgentHook):
         self.timeout = timeout
         self.notify = notify
         self.session_id = session_id
+        self.task_id = task_id
 
     async def before_tool(
         self,
@@ -286,6 +297,8 @@ class ApprovalHook(AgentHook):
 
         req = ApprovalRequest(
             session_id=self.session_id,
+            task_id=self.task_id,
+            run_id=run_id,
             agent_name=ctx.agent_name,
             depth=ctx.depth,
             tool_call_id=tool_call.id,
@@ -295,10 +308,15 @@ class ApprovalHook(AgentHook):
             raw_arguments=tool_call.raw_arguments,
         )
         waiter = asyncio.ensure_future(self.broker.request(req, timeout=self.timeout))
-        await asyncio.sleep(0)
-        if self.notify is not None:
-            await self.notify(req)
-        approved, reason = await waiter
+        try:
+            await asyncio.sleep(0)
+            if self.notify is not None:
+                await self.notify(req)
+            approved, reason = await waiter
+        finally:
+            if not waiter.done():
+                waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
         if approved:
             return None
         return f"user rejected tool '{tool.name}'" + (f": {reason}" if reason else "")

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..tools.files import atomic_output, atomic_write_text
+
 import os
 import re
 import subprocess
@@ -72,7 +74,7 @@ class WorkspacePlugin(Plugin):
                 for fn in filenames:
                     yield Path(dirpath) / fn
 
-        @tool(name="list_dir", description="List files and sub-directories of a workspace directory.")
+        @tool(name="list_dir", description="List files and sub-directories of a workspace directory.", risk="read")
         def list_dir(path: str = ".", show_hidden: bool = False) -> dict[str, Any]:
             target = _resolve(path)
             if not target.is_dir():
@@ -92,7 +94,7 @@ class WorkspacePlugin(Plugin):
                     break
             return {"path": _rel(target), "entries": entries}
 
-        @tool(name="read_file", description="Read a text file from the workspace, optionally a 1-based line range.")
+        @tool(name="read_file", description="Read a text file from the workspace, optionally a 1-based line range.", risk="read")
         def read_file(path: str, start_line: int = 1, end_line: int | None = None) -> dict[str, Any]:
             target = _resolve(path)
             if not target.is_file():
@@ -109,7 +111,7 @@ class WorkspacePlugin(Plugin):
                 "content": _truncate(body, cfg.max_read_chars),
             }
 
-        @tool(name="glob_files", description="Find workspace files matching a glob pattern such as '**/*.py'.")
+        @tool(name="glob_files", description="Find workspace files matching a glob pattern such as '**/*.py'.", risk="read")
         def glob_files(pattern: str, path: str = ".") -> dict[str, Any]:
             base = _resolve(path)
             matches: list[str] = []
@@ -122,7 +124,7 @@ class WorkspacePlugin(Plugin):
                         break
             return {"pattern": pattern, "matches": matches, "truncated": len(matches) >= cfg.max_results}
 
-        @tool(name="grep", description="Search workspace files for a regular expression; returns file:line matches.")
+        @tool(name="grep", description="Search workspace files for a regular expression; returns file:line matches.", risk="read")
         def grep(
             pattern: str,
             path: str = ".",
@@ -155,7 +157,7 @@ class WorkspacePlugin(Plugin):
             def write_file(path: str, content: str) -> dict[str, Any]:
                 target = _resolve(path)
                 target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(content, encoding="utf-8")
+                atomic_write_text(target, content)
                 return {"path": _rel(target), "bytes": len(content.encode("utf-8"))}
 
             @tool(
@@ -174,7 +176,7 @@ class WorkspacePlugin(Plugin):
                 if count > 1 and not replace_all:
                     raise ValueError(f"old_text occurs {count} times; add context or set replace_all=true")
                 updated = text.replace(old_text, new_text) if replace_all else text.replace(old_text, new_text, 1)
-                target.write_text(updated, encoding="utf-8")
+                atomic_write_text(target, updated)
                 return {"path": _rel(target), "replacements": count if replace_all else 1}
 
             tools.extend([write_file, edit_file])

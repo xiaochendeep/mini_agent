@@ -22,7 +22,7 @@ try {
         $sha = git rev-parse --verify "origin/$ref^{commit}"
         Check "resolve $ref"
         $image = "mini-agent:$sha"
-        $ns = if ($ref -eq "main") { "mini-agent-prod" } else { "mini-agent-$ref" }
+        $ns = "mini-agent"
         $tmp = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
         try {
             git archive --format=zip --output="$tmp/source.zip" $sha
@@ -39,10 +39,10 @@ try {
             Check "render namespace"
             $namespaceYaml | kubectl --context $ctx apply -f -
             Check "create namespace"
-            $manifest = Get-Content "$tmp/source/deploy/app.yaml" -Raw
-            $manifest.Replace("IMAGE_REF",$image).Replace("NODE_PORT",[string]$ports[$ref]) | kubectl --context $ctx -n $ns apply -f -
+            $manifest = Get-Content "$PSScriptRoot/app.yaml" -Raw
+            $manifest.Replace("LANE_NAME",$ref).Replace("IMAGE_REF",$image).Replace("NODE_PORT",[string]$ports[$ref]) | kubectl --context $ctx -n $ns apply -f -
             Check "apply $ns"
-            kubectl --context $ctx -n $ns rollout status deployment/mini-agent --timeout=180s
+            kubectl --context $ctx -n $ns rollout status "deployment/$ref" --timeout=180s
             Check "rollout $ns"
             $url = "http://127.0.0.1:" + ($ports[$ref] - 21300)
             $response = Invoke-WebRequest "$url/api/plugins" -UseBasicParsing -TimeoutSec 30

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import time
 from typing import Any, Literal
@@ -78,8 +79,12 @@ class Agent:
         enable_suggestions: bool = False,
         hooks: list[AgentHook] | None = None,
         agent_profiles: list[AgentProfile] | None = None,
+        tool_write_lock: asyncio.Lock | None = None,
+        tool_slots: asyncio.Semaphore | None = None,
     ) -> None:
         self.provider = provider
+        self._tool_write_lock = tool_write_lock or asyncio.Lock()
+        self._tool_slots = tool_slots or asyncio.Semaphore(8)
         self.system_prompt = system_prompt
         self.personalization = personalization
         self.effective_system_prompt = compile_persona_prompt(system_prompt, personalization)
@@ -186,6 +191,19 @@ class Agent:
             self.session_store.save(self.session_record)
 
     async def _execute_tool_call(
+        self, tool_call, run_record, step_index, params,
+    ):
+        try:
+            return await self._dispatch_tool_call(tool_call.model_copy(deep=True), run_record, step_index, params)
+        except asyncio.CancelledError:
+            execution = self._denied_execution(tool_call, "Cancelled; local worker stopped. Remote side effects may be unknown.")
+            execution.error_type = "CancelledError"
+            run_record.steps[-1].tool_executions.append(execution)
+            self._persist_session()
+            await self._emit_hook("on_tool_end", self.context, run_record.run_id, step_index, execution)
+            raise
+
+    async def _dispatch_tool_call(
         self,
         tool_call: ToolCall,
         run_record: RunRecord,
@@ -206,7 +224,10 @@ class Agent:
                 params=params,
             )
         else:
-            execution = await self.registry.execute(tool_call)
+            async with self._tool_slots:
+                lock = self._tool_write_lock if tool_obj and tool_obj.risk != "read" else contextlib.nullcontext()
+                async with lock:
+                    execution = await self.registry.execute(tool_call)
 
         await self._emit_hook("on_tool_end", self.context, run_record.run_id, step_index, execution)
         return execution
@@ -218,11 +239,25 @@ class Agent:
         run_id: str,
         step_index: int,
     ) -> str | None:
+        if tool_obj is not None and tool_obj.risk not in {"read", "write", "destructive"}:
+            return "Tool has no explicit risk declaration"
+        # Parse before approval so the approved payload is the executed payload.
+        if tool_call.parsed_arguments is None and not tool_call.parse_error:
+            try:
+                parsed = json.loads(tool_call.raw_arguments or "{}")
+                if not isinstance(parsed, dict):
+                    raise ValueError("Expected object arguments")
+                tool_call.parsed_arguments = parsed
+            except (ValueError, TypeError) as exc:
+                return f"Invalid arguments: {exc}"
+        approved_payload = tool_call.model_dump_json()
         for hook in self.hooks:
             guard = getattr(hook, "before_tool", None)
             if guard is None:
                 continue
             reason = await guard(self.context, run_id, step_index, tool_call, tool_obj)
+            if tool_call.model_dump_json() != approved_payload:
+                return "Tool arguments changed during authorization"
             if reason:
                 return reason
         return None
@@ -350,6 +385,10 @@ class Agent:
             child_long_term = self.memory.long_term
             child_mem_readonly = False
 
+        if self.memory_tools_read_only or (profile is not None and profile.read_only):
+            child_mem_readonly = True
+            child_registry.unregister("save_memory")
+
         child_memory = MemoryManager(
             working=WorkingMemory(),
             short_term=ShortTermMemory(
@@ -365,6 +404,8 @@ class Agent:
         )
 
         child_agent = Agent(
+            tool_write_lock=self._tool_write_lock,
+            tool_slots=self._tool_slots,
             provider=self.subagent_provider or self.provider,
             system_prompt=(
                 args.system_prompt
@@ -396,6 +437,7 @@ class Agent:
             child_prompt = f"Context:\n{args.context}\n\nTask:\n{args.task}"
 
         await self._emit_hook("on_subagent_start", self.context, child_ctx, args.task, tool_call.id)
+        child_agent.registry = child_agent.registry.subset(allowed_names=child_registry.names())
         child_result = await child_agent.run(child_prompt, params=params)
         await self._emit_hook(
             "on_subagent_end",
@@ -431,7 +473,27 @@ class Agent:
             subagent_trace=child_run,
         )
 
-    async def run(self, user_input: str, params: LLMParams | None = None) -> AgentResult:
+    async def run(self, user_input: str, params: LLMParams | None = None, *, run_id: str | None = None) -> AgentResult:
+        lock = getattr(self.session_store, "run_lock", None)
+        async with lock(self.session_record.session_id) if lock else contextlib.nullcontext():
+            if self.session_store is not None:
+                self.session_record = self._init_or_load_session(self.session_record.session_id)
+            try:
+                return await self._run(user_input, params, run_id=run_id)
+            except BaseException as exc:
+                # Includes cancellation in start/end hooks and model/tool execution.
+                current = next((r for r in reversed(self.session_record.runs) if r.run_id == run_id), None) if run_id else (self.session_record.runs[-1] if self.session_record.runs else None)
+                if current is not None and current.ended_at is None:
+                    current.status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "error"
+                    current.error = type(exc).__name__
+                    current.ended_at = utc_now_iso()
+                    self.memory.working.clear()
+                    self._persist_session()
+                    with contextlib.suppress(Exception):
+                        await self._emit_hook("on_run_end", self.context, current)
+                raise
+
+    async def _run(self, user_input: str, params: LLMParams | None = None, *, run_id: str | None = None) -> AgentResult:
         """Execute one full user turn (Think -> Act -> Observe loop) and persist JSON trace."""
         if (
             self.session_record.title == "New Chat"
@@ -446,6 +508,7 @@ class Agent:
         run_started = utc_now_iso()
         run_t0 = time.perf_counter()
         run_record = RunRecord(
+            run_id=run_id or new_id("run"),
             session_id=self.session_record.session_id,
             agent_name=self.context.agent_name,
             role=self.context.role,
@@ -540,21 +603,19 @@ class Agent:
                 run_record.self_usage = run_record.self_usage + llm_response.usage
                 run_record.total_usage = run_record.total_usage + llm_response.usage
 
+                step_record = StepRecord(
+                    step_index=step_index, started_at=step_started,
+                    memory_trace=memory_trace, llm_request=req_record, llm_response=llm_response,
+                )
+                run_record.steps.append(step_record)
+                self._persist_session()
                 executions: list[ToolExecutionRecord] = []
                 if llm_response.tool_calls:
-                    executions = list(
-                        await asyncio.gather(
-                            *[
-                                self._execute_tool_call(
-                                    tool_call=tc,
-                                    run_record=run_record,
-                                    step_index=step_index,
-                                    params=params,
-                                )
-                                for tc in llm_response.tool_calls
-                            ]
-                        )
-                    )
+                    for tc in llm_response.tool_calls:
+                        execution = await self._execute_tool_call(tc, run_record, step_index, params)
+                        executions.append(execution)
+                        step_record.tool_executions.append(execution)
+                        self._persist_session()
                     for ex in executions:
                         self.memory.working.append_message(
                             Message(
@@ -594,7 +655,7 @@ class Agent:
                     llm_response=llm_response,
                     tool_executions=executions,
                 )
-                run_record.steps.append(step_record)
+                run_record.steps[-1] = step_record
                 self._persist_session()
 
                 if not llm_response.tool_calls:

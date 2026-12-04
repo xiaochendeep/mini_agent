@@ -84,4 +84,5 @@ def create_subagent_tool(profiles: list[AgentProfile] | None = None) -> Tool:
         parameters_model=RunSubagentArgs,
         timeout=120.0,
         is_subagent_tool=True,
+        risk="read",
     )

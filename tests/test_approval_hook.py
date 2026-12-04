@@ -18,19 +18,19 @@ writes: list[str] = []
 
 
 @tool(risk="write")
-def write_note(text: str) -> str:
+async def write_note(text: str) -> str:
     """Persist a note."""
     writes.append(text)
     return "saved"
 
 
-@tool
+@tool(risk="read")
 def read_note() -> str:
     """Read notes."""
     return "notes"
 
 
-@tool(name="grafana__query_prometheus")
+@tool(name="grafana__query_prometheus", risk="read")
 def query_prometheus(expr: str) -> str:
     """Query metrics."""
     return f"value({expr})=1"
