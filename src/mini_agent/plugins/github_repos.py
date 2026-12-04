@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..tools.files import atomic_output, atomic_write_text
+
 import asyncio
 import io
 import json
@@ -547,15 +549,13 @@ class GitHubWorkspacePlugin(Plugin):
 
         @tool(
             name="list_workspace_repos",
-            description="List all repositories currently mounted in the unified multi-repo workspace.",
-        )
+            description="List all repositories currently mounted in the unified multi-repo workspace.", risk="read")
         def list_workspace_repos() -> list[dict[str, Any]]:
             return [r.model_dump() for r in plugin._selected_repos()]
 
         @tool(
             name="list_repo_tree",
-            description="List files and folders across one or all mounted repositories.",
-        )
+            description="List files and folders across one or all mounted repositories.", risk="read")
         def list_repo_tree(
             repo: str | None = None,
             path: str = "",
@@ -587,8 +587,7 @@ class GitHubWorkspacePlugin(Plugin):
 
         @tool(
             name="search_code",
-            description="Search for a text or regex pattern across ALL currently mounted repositories simultaneously (no isolation).",
-        )
+            description="Search for a text or regex pattern across ALL currently mounted repositories simultaneously (no isolation).", risk="read")
         def search_code(
             query: str,
             repos: list[str] | None = None,
@@ -632,8 +631,7 @@ class GitHubWorkspacePlugin(Plugin):
 
         @tool(
             name="read_repo_file",
-            description="Read a line range from a file inside any mounted repository.",
-        )
+            description="Read a line range from a file inside any mounted repository.", risk="read")
         def read_repo_file(
             repo: str,
             path: str,
@@ -665,8 +663,7 @@ class GitHubWorkspacePlugin(Plugin):
 
             @tool(
                 name="write_repo_file",
-                description="Write or create a source file inside a mounted repository (supports cross-repo unified coding).",
-            )
+                description="Write or create a source file inside a mounted repository (supports cross-repo unified coding).", risk="write")
             def write_repo_file(
                 repo: str,
                 path: str,
@@ -679,7 +676,7 @@ class GitHubWorkspacePlugin(Plugin):
                 root = Path(entry.local_path).resolve()
                 fpath = safe_resolve_path(root, path)
                 fpath.parent.mkdir(parents=True, exist_ok=True)
-                fpath.write_text(content, encoding="utf-8")
+                atomic_write_text(fpath, content)
                 return {
                     "repo": entry.repo_id,
                     "path": path,
@@ -688,8 +685,7 @@ class GitHubWorkspacePlugin(Plugin):
 
             @tool(
                 name="edit_repo_file",
-                description="Replace an exact target snippet inside a mounted repository file.",
-            )
+                description="Replace an exact target snippet inside a mounted repository file.", risk="write")
             def edit_repo_file(
                 repo: str,
                 path: str,
@@ -709,7 +705,7 @@ class GitHubWorkspacePlugin(Plugin):
                 if occurrences == 0:
                     raise ValueError(f"Target snippet not found in '{entry.repo_id}/{path}'.")
                 updated = raw_text.replace(target, replacement)
-                fpath.write_text(updated, encoding="utf-8")
+                atomic_write_text(fpath, updated)
                 return {
                     "repo": entry.repo_id,
                     "path": path,
@@ -722,8 +718,7 @@ class GitHubWorkspacePlugin(Plugin):
 
             @tool(
                 name="github_repo_info",
-                description="Fetch live repository metadata (stars, default branch, description) from GitHub API.",
-            )
+                description="Fetch live repository metadata (stars, default branch, description) from GitHub API.", risk="read")
             async def github_repo_info(full_name: str) -> dict[str, Any]:
                 headers = {"Accept": "application/vnd.github+json"}
                 if plugin.auth_manager and plugin.auth_manager.access_token:

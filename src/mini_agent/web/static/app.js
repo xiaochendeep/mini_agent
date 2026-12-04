@@ -547,6 +547,7 @@ async function loadSessions() {
 }
 
 async function selectSession(sessionId) {
+  if (state.activeSessionId !== sessionId) state.liveRun = null;
   state.activeSessionId = sessionId;
   state.activeSession = await api(`/api/sessions/${sessionId}`);
   state.activeRepos = listOrEmpty(state.activeSession.active_repos);
@@ -690,6 +691,8 @@ function renderRunPair(run, isLive = false, isLastRun = false) {
     isLive ? `Thinking (${run.liveStatus || "running"})` : `Thought for ${sec}s`,
     `${run.total_steps || (run.steps || []).length} steps`,
   ];
+  const statusLabel = {queued: "排队中", running: "运行中", waiting_approval: "等待确认", cancelling: "停止中", cancelled: "已停止", interrupted: "已中断", error: "执行失败", completed: "已完成", max_steps: "达到步骤上限"}[run.status];
+  if (!isLive && statusLabel) summaryBits.unshift(statusLabel);
   if (subCount > 0) summaryBits.push(`${subCount} sub-agents`);
 
   const stepsHtml = (run.steps || []).map(renderStepBlock).join("");
@@ -745,7 +748,7 @@ function renderRunPair(run, isLive = false, isLastRun = false) {
             ? `<div class="markdown-body">${renderMarkdown(run.final_answer)}</div>`
             : isLive
             ? ""
-            : `<div class="markdown-body"><em>(无文本输出)</em></div>`
+            : `<div class="markdown-body"><em>${run.status === "cancelled" ? "任务已停止。" : run.status === "interrupted" ? "任务因服务重启中断，未自动重复执行。" : "(无文本输出)"}</em></div>`
         }
         ${filesHtml}
         ${
@@ -1027,6 +1030,7 @@ async function sendMessage(overrideText = null) {
   if (!state.activeSessionId) {
     await createNewSession();
   }
+  const sendSessionId = state.activeSessionId;
 
   if (!overrideText) {
     inputEl.value = "";
@@ -1057,6 +1061,7 @@ async function sendMessage(overrideText = null) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
+        request_id: crypto.randomUUID(),
         message: text,
         active_repos: state.activeRepos,
       }),
@@ -1068,6 +1073,8 @@ async function sendMessage(overrideText = null) {
     let buffer = "";
 
     const handleEvent = (eventName, data) => {
+      if (state.activeSessionId !== sendSessionId) return;
+      if (!state.liveRun) return;
       state.liveRun.duration_ms = Math.round(performance.now() - liveStart);
       const isMain = !data.ctx || data.ctx.depth === 0;
 
@@ -2008,6 +2015,44 @@ function bindEvents() {
   });
 }
 
+let runtimePollBusy = false;
+let previousActiveTask = null;
+async function refreshRuntime() {
+  if (runtimePollBusy || !state.activeSessionId) return;
+  runtimePollBusy = true;
+  const sid = state.activeSessionId;
+  try {
+    const tasks = await api(`/api/sessions/${sid}/runs`);
+    if (sid !== state.activeSessionId) return;
+    const active = tasks.filter(t => !t.ended_at);
+    const labels = {queued: "排队中", running: "运行中", waiting_approval: "等待确认", cancelling: "停止中"};
+    const box = $("#runtime-status");
+    const markup = active.map(t => `<span>${escHtml(labels[t.status] || t.status)} <button type="button" class="btn-small" data-cancel-run="${escHtml(t.id)}" ${t.status === "cancelling" ? "disabled" : ""}>停止任务</button></span>`).join(" ");
+    if (box.dataset.markup !== markup) {
+      box.dataset.markup = markup;
+      box.innerHTML = markup;
+    box.querySelectorAll("[data-cancel-run]").forEach(button => button.addEventListener("click", async () => {
+      button.disabled = true;
+      try { await api(`/api/runs/${button.dataset.cancelRun}/cancel`, {method: "POST"}); }
+      catch (err) { box.textContent = err.message; }
+    }));
+    }
+    if (!state.isStreaming && (active.length || previousActiveTask === sid)) {
+      state.activeSession = await api(`/api/sessions/${sid}`);
+      if (sid !== state.activeSessionId) return;
+      renderChat();
+      const approvals = await api("/api/approvals");
+      for (const request of approvals.filter(r => r.session_id === sid)) renderApprovalCard(request);
+      if (!active.length) {
+        document.querySelectorAll("[data-approval-id]").forEach(el => el.remove());
+        await loadSessions();
+      }
+    }
+    previousActiveTask = active.length ? sid : null;
+  } catch (_) { /* Offline: retain the last known state and retry on the next tick. */ }
+  finally { runtimePollBusy = false; }
+}
+
 async function bootstrap() {
   initTheme();
   bindEvents();
@@ -2024,4 +2069,4 @@ async function bootstrap() {
   }
 }
 
-bootstrap();
+bootstrap().then(() => { refreshRuntime(); setInterval(refreshRuntime, 1000); });

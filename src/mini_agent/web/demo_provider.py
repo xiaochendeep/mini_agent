@@ -38,8 +38,7 @@ def build_demo_tools() -> list[Tool]:
 
     @tool(
         name="calculate",
-        description="Safely evaluate a basic arithmetic expression (e.g. '(123 + 456) * 2').",
-    )
+        description="Safely evaluate a basic arithmetic expression (e.g. '(123 + 456) * 2').", risk="read")
     def calculate(expression: str) -> dict[str, object]:
         tree = ast.parse(expression, mode="eval")
         value = _safe_eval(tree.body)
@@ -47,15 +46,13 @@ def build_demo_tools() -> list[Tool]:
 
     @tool(
         name="get_current_time",
-        description="Return the current local date and time.",
-    )
+        description="Return the current local date and time.", risk="read")
     def get_current_time() -> str:
         return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     @tool(
         name="search_local_notes",
-        description="Search built-in architecture notes on mini_agent, memory tiers, and sub-agents.",
-    )
+        description="Search built-in architecture notes on mini_agent, memory tiers, and sub-agents.", risk="read")
     def search_local_notes(topic: str) -> dict[str, object]:
         notes = {
             "memory": "mini_agent uses WorkingMemory (per-run), ShortTermMemory (80% auto-compaction + atomic blocks + high/low watermark), and JsonLongTermMemory (cross-session).",

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from ..tools.files import atomic_output, atomic_write_text
+
 from pathlib import Path
 from typing import Any
 
@@ -43,8 +45,7 @@ class ExcelPlugin(Plugin):
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
         @tool(
             name="read_excel",
-            description="Read sheets and rows from an .xlsx Excel file inside workspace or exports.",
-        )
+            description="Read sheets and rows from an .xlsx Excel file inside workspace or exports.", risk="read")
         def read_excel(
             path: str,
             sheet_name: str | None = None,
@@ -76,8 +77,7 @@ class ExcelPlugin(Plugin):
 
             @tool(
                 name="write_excel",
-                description="Create an .xlsx Excel workbook with one or more sheets in exports_dir.",
-            )
+                description="Create an .xlsx Excel workbook with one or more sheets in exports_dir.", risk="write")
             def write_excel(
                 filename: str,
                 sheets: dict[str, list[list[Any]]],
@@ -97,7 +97,8 @@ class ExcelPlugin(Plugin):
                         first = False
                     for row in rows:
                         ws.append(list(row))
-                wb.save(out_path)
+                with atomic_output(out_path) as temporary:
+                    wb.save(temporary)
                 return {
                     "filename": safe_name,
                     "saved_path": str(out_path),
@@ -118,8 +119,7 @@ class WordPlugin(Plugin):
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
         @tool(
             name="read_word",
-            description="Read paragraphs and tables from a .docx Word document.",
-        )
+            description="Read paragraphs and tables from a .docx Word document.", risk="read")
         def read_word(path: str) -> dict[str, Any]:
             from docx import Document
 
@@ -141,8 +141,7 @@ class WordPlugin(Plugin):
 
             @tool(
                 name="create_word",
-                description="Generate a structured .docx Word document in exports_dir.",
-            )
+                description="Generate a structured .docx Word document in exports_dir.", risk="write")
             def create_word(
                 filename: str,
                 title: str,
@@ -169,7 +168,8 @@ class WordPlugin(Plugin):
                     for b in bullets:
                         doc.add_paragraph(str(b), style="List Bullet")
 
-                doc.save(str(out_path))
+                with atomic_output(out_path) as temporary:
+                    doc.save(str(temporary))
                 return {
                     "filename": safe_name,
                     "saved_path": str(out_path),
@@ -190,8 +190,7 @@ class PdfPlugin(Plugin):
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
         @tool(
             name="read_pdf",
-            description="Extract text page by page from a .pdf file.",
-        )
+            description="Extract text page by page from a .pdf file.", risk="read")
         def read_pdf(path: str, max_pages: int = 30) -> dict[str, Any]:
             from pypdf import PdfReader
 
@@ -211,8 +210,7 @@ class PdfPlugin(Plugin):
 
             @tool(
                 name="create_pdf",
-                description="Generate a .pdf document from title and paragraphs in exports_dir.",
-            )
+                description="Generate a .pdf document from title and paragraphs in exports_dir.", risk="write")
             def create_pdf(
                 filename: str,
                 title: str,
@@ -252,7 +250,8 @@ class PdfPlugin(Plugin):
                     pdf.multi_cell(0, 7, _safe_text(str(p)))
                     pdf.ln(2)
 
-                pdf.output(str(out_path))
+                with atomic_output(out_path) as temporary:
+                    pdf.output(str(temporary))
                 return {
                     "filename": safe_name,
                     "saved_path": str(out_path),
@@ -273,8 +272,7 @@ class PptPlugin(Plugin):
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
         @tool(
             name="read_ppt",
-            description="Read slide titles and text content from a .pptx PowerPoint file.",
-        )
+            description="Read slide titles and text content from a .pptx PowerPoint file.", risk="read")
         def read_ppt(path: str) -> dict[str, Any]:
             from pptx import Presentation
 
@@ -295,8 +293,7 @@ class PptPlugin(Plugin):
 
             @tool(
                 name="create_ppt",
-                description="Generate a .pptx PowerPoint deck in exports_dir.",
-            )
+                description="Generate a .pptx PowerPoint deck in exports_dir.", risk="write")
             def create_ppt(
                 filename: str,
                 title: str,
@@ -329,7 +326,8 @@ class PptPlugin(Plugin):
                                 p = tf.add_paragraph()
                                 p.text = b
 
-                prs.save(str(out_path))
+                with atomic_output(out_path) as temporary:
+                    prs.save(str(temporary))
                 return {
                     "filename": safe_name,
                     "saved_path": str(out_path),

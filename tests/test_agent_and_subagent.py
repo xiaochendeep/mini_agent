@@ -17,13 +17,13 @@ from mini_agent import (
 )
 
 
-@tool
+@tool(risk="read")
 def secret_tool(x: str) -> str:
     """A tool only granted selectively."""
     return f"secret:{x}"
 
 
-@tool
+@tool(risk="read")
 def add(a: int, b: int) -> int:
     """Add integers."""
     return a + b

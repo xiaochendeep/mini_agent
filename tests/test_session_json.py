@@ -17,7 +17,7 @@ from mini_agent import (
 )
 
 
-@tool
+@tool(risk="read")
 def double(n: int) -> int:
     """Double a number."""
     return n * 2

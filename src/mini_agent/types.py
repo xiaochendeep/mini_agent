@@ -286,7 +286,7 @@ class RunRecord(BaseModel):
     parent: ParentRef | None = None
     input: str
     final_answer: str = ""
-    status: Literal["running", "completed", "max_steps", "error"] = "running"
+    status: Literal["queued", "running", "waiting_approval", "cancelling", "completed", "max_steps", "error", "cancelled", "interrupted"] = "running"
     error: str | None = None
     started_at: str = Field(default_factory=utc_now_iso)
     ended_at: str | None = None
@@ -314,6 +314,7 @@ class SessionRecord(BaseModel):
     """Persistent session state and complete run history."""
 
     session_id: str = Field(default_factory=lambda: new_id("sess"))
+    revision: int = Field(default=0, exclude=True)
     title: str = "New Chat"
     agent_name: str = "main"
     role: Literal["main", "subagent"] = "main"
@@ -336,7 +337,7 @@ class AgentResult(BaseModel):
     """Top-level return value of Agent.run() / Agent.run_sync()."""
 
     final_answer: str
-    status: Literal["running", "completed", "max_steps", "error"]
+    status: str
     session_id: str
     run_record: RunRecord
     session_record: SessionRecord

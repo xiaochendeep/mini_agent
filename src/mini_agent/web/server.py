@@ -11,7 +11,7 @@ from typing import Any, Literal
 
 import uvicorn
 from fastapi import Body, FastAPI, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import JSONResponse, FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -51,6 +51,11 @@ from ..types import (
 from .demo_provider import SmartDemoLLMProvider, build_demo_tools
 
 STATIC_DIR = Path(__file__).parent / "static"
+
+
+from ..session.sqlite import SQLiteSessionStore, SessionConflict
+from ..memory.sqlite import SQLiteLongTermMemory
+from ..runtime import RunManager
 
 
 class RuntimeConfig(BaseModel):
@@ -127,6 +132,7 @@ class RuntimeConfig(BaseModel):
 
 
 class ChatStreamRequest(BaseModel):
+    request_id: str | None = None
     message: str
     enable_subagent: bool | None = None
     enable_memory_tools: bool | None = None
@@ -415,12 +421,15 @@ def create_app(
     @contextlib.asynccontextmanager
     async def lifespan(app_: FastAPI) -> AsyncIterator[None]:
         manager: PluginManager = app_.state.plugin_manager
+        app_.state.runs.start()
         warmup = asyncio.create_task(manager.start_enabled())
         try:
             yield
         finally:
             if not warmup.done():
                 warmup.cancel()
+            await app_.state.runs.close()
+            await asyncio.gather(warmup, return_exceptions=True)
             await manager.stop_all()
 
     app = FastAPI(title="mini_agent Web UI", version="0.3.0", lifespan=lifespan)
@@ -455,11 +464,19 @@ def create_app(
     app.state.config_path = config_path
     app.state.github_auth = GitHubAuthManager(base_data / "github_auth.json")
 
-    def _get_store() -> JsonFileSessionStore:
-        return JsonFileSessionStore(app.state.config.sessions_dir)
+    store_backend = SQLiteSessionStore(cfg.sessions_dir)
+    memory_backend = SQLiteLongTermMemory(cfg.memory_dir)
+    app.state.runs = RunManager(store_backend)
 
-    def _get_long_term() -> JsonLongTermMemory:
-        return JsonLongTermMemory(app.state.config.memory_dir, namespace="default")
+    @app.exception_handler(SessionConflict)
+    async def session_conflict(request, exc):
+        return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    def _get_store() -> SQLiteSessionStore:
+        return store_backend
+
+    def _get_long_term() -> SQLiteLongTermMemory:
+        return memory_backend
 
     def _get_repo_manager() -> RepoManager:
         return RepoManager(Path(app.state.config.repos_dir))
@@ -498,8 +515,14 @@ def create_app(
         manager.register(plugin)
     manager.discover_entry_points()
     app.state.plugin_manager = manager
-    app.state.approvals = ApprovalBroker()
+    def _audit_approval(req, event, data):
+        if req.task_id:
+            store_backend.append_event(req.task_id, event, {"approval_id": req.approval_id, "run_id": req.run_id, **data})
+
+    app.state.approvals = ApprovalBroker(audit=_audit_approval)
     app.state.background_tasks = set()
+    app.state.tool_write_lock = asyncio.Lock()
+    app.state.tool_slots = asyncio.Semaphore(8)
 
     def _spawn(coro: Any) -> None:
         task = asyncio.create_task(coro)
@@ -540,6 +563,9 @@ def create_app(
     @app.post("/api/config")
     async def update_config(payload: dict[str, Any]) -> dict[str, Any]:
         current: RuntimeConfig = app.state.config
+        for key in ("sessions_dir", "memory_dir"):
+            if key in payload and payload[key] != getattr(current, key):
+                raise HTTPException(409, "Storage path changes require a stopped-service migration")
         merged = current.model_dump()
         for key, value in payload.items():
             if key == "api_key" and (value is None or value == ""):
@@ -834,8 +860,14 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
         return session.model_dump()
 
+    def _ensure_session_idle(session_id):
+        with _get_store().connect() as db:
+            if db.execute("SELECT 1 FROM tasks WHERE session_id=? AND ended_at IS NULL", (session_id,)).fetchone():
+                raise SessionConflict("Wait for or cancel this session's active tasks before changing its workspace")
+
     @app.post("/api/sessions/{session_id}/repos")
     async def set_session_repos(session_id: str, req: SessionReposRequest) -> dict[str, Any]:
+        _ensure_session_idle(session_id)
         store = _get_store()
         session = store.load(session_id)
         if session is None:
@@ -850,6 +882,7 @@ def create_app(
 
     @app.post("/api/sessions/{session_id}/workspace-projects")
     async def mount_workspace_projects(session_id: str, req: WorkspaceProjectsRequest) -> dict[str, Any]:
+        _ensure_session_idle(session_id)
         store = _get_store()
         session = store.load(session_id)
         if session is None:
@@ -937,16 +970,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Export file not found")
         return FileResponse(str(target), filename=target.name)
 
-    @app.post("/api/sessions/{session_id}/chat/stream")
-    async def chat_stream(session_id: str, req: ChatStreamRequest) -> StreamingResponse:
-        if not req.message.strip():
-            raise HTTPException(status_code=400, detail="Message cannot be empty")
-
-        active_cfg: RuntimeConfig = app.state.config
+    async def _run_chat(session_id, req, config, task_id, queue):
+        active_cfg: RuntimeConfig = config
         store = _get_store()
         long_term = _get_long_term()
         provider = _build_provider(active_cfg)
-        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
         sse_hook = SSEAgentHook(queue)
 
         existing_sess = store.load(session_id)
@@ -974,6 +1002,7 @@ def create_app(
             timeout=active_cfg.approval_timeout_s,
             notify=_notify_approval,
             session_id=session_id,
+            task_id=task_id,
         )
 
         enable_subagent = (
@@ -1019,6 +1048,8 @@ def create_app(
             effective_system_prompt = f"{effective_system_prompt}\n\n{plugin_prompt}"
 
         agent = Agent(
+            tool_write_lock=app.state.tool_write_lock,
+            tool_slots=app.state.tool_slots,
             provider=provider,
             system_prompt=effective_system_prompt,
             tools=tools,
@@ -1043,49 +1074,51 @@ def create_app(
 
         if req.active_repos is not None:
             agent.session_record.active_repos = list(dict.fromkeys(req.active_repos))
+            store.save(agent.session_record)
 
-        async def _runner() -> None:
-            try:
-                result = await agent.run(req.message)
-                await queue.put(
-                    {
-                        "event": "session_updated",
-                        "data": {"session": result.session_record.model_dump()},
-                    }
-                )
-            except Exception as exc:
-                await queue.put(
-                    {
-                        "event": "error",
-                        "data": {"error": f"{type(exc).__name__}: {exc}"},
-                    }
-                )
-            finally:
-                await queue.put(None)
 
-        async def _event_generator():
-            task = asyncio.create_task(_runner())
-            try:
-                while True:
-                    item = await queue.get()
-                    if item is None:
-                        break
-                    event_name = item["event"]
-                    payload = json.dumps(item["data"], ensure_ascii=False)
-                    yield f"event: {event_name}\ndata: {payload}\n\n"
-            finally:
-                if not task.done():
-                    task.cancel()
+        return await agent.run(req.message, run_id=task_id)
 
-        return StreamingResponse(
-            _event_generator(),
-            media_type="text/event-stream",
-            headers={
-                "Cache-Control": "no-cache",
-                "Connection": "keep-alive",
-                "X-Accel-Buffering": "no",
-            },
-        )
+    def _submit_chat(session_id, req):
+        if not req.message.strip():
+            raise HTTPException(400, "Message cannot be empty")
+        if _get_store().load(session_id) is None:
+            raise HTTPException(404, "Session not found")
+        config = app.state.config.model_copy(deep=True)
+        async def factory(task_id, sink):
+            return await _run_chat(session_id, req, config, task_id, sink)
+        return app.state.runs.submit(session_id, req.request_id or new_id("req"), req.model_dump(exclude={"request_id"}), factory)
+
+    @app.post("/api/sessions/{session_id}/runs", status_code=202)
+    async def submit_run(session_id: str, req: ChatStreamRequest):
+        return _submit_chat(session_id, req)
+
+    @app.get("/api/sessions/{session_id}/runs")
+    async def list_runs(session_id: str):
+        with _get_store().connect() as db:
+            return [dict(r) for r in db.execute("SELECT * FROM tasks WHERE session_id=? ORDER BY created_at", (session_id,)).fetchall()]
+
+    @app.get("/api/runs/{run_id}")
+    async def get_run(run_id: str):
+        record = _get_store().task(run_id)
+        if record is None:
+            raise HTTPException(404, "Run not found")
+        return record
+
+    @app.post("/api/runs/{run_id}/cancel")
+    async def cancel_run(run_id: str):
+        await get_run(run_id)
+        return app.state.runs.cancel(run_id)
+
+    @app.get("/api/runs/{run_id}/events")
+    async def run_events(run_id: str, after: int = 0):
+        await get_run(run_id)
+        return StreamingResponse(app.state.runs.stream(run_id, max(0, after)), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/sessions/{session_id}/chat/stream")
+    async def chat_stream(session_id: str, req: ChatStreamRequest):
+        record = _submit_chat(session_id, req)
+        return StreamingResponse(app.state.runs.stream(record["id"]), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Run-ID": record["id"], "X-Accel-Buffering": "no"})
 
     @app.get("/api/memory/long-term")
     async def list_long_term(query: str = "") -> list[dict[str, Any]]:

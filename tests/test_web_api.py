@@ -88,6 +88,8 @@ def test_web_ui_api_and_sse_streaming(tmp_path):
     assert "event: suggestions" in body
     assert "event: session_updated" in body
 
+    # This fixture explicitly authorizes writes; approval/deny behavior has separate tests.
+    client.post("/api/config", json={"approval_mode": "auto"})
     # Trigger Word document export via SmartDemoLLMProvider & download it
     with client.stream(
         "POST",

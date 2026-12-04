@@ -46,7 +46,7 @@ class ToolRegistry:
         return list(self._tools.keys())
 
     def to_openai_schemas(self) -> list[dict[str, Any]]:
-        return [t.to_openai_schema() for t in self._tools.values()]
+        return [t.to_openai_schema() for t in self._tools.values() if t.risk in {"read", "write", "destructive"}]
 
     def subset(
         self,

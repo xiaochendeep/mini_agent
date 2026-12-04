@@ -8,7 +8,7 @@ from mini_agent import AgentHook, AgentProfile, AssembleRequest, Plugin, PluginC
 from mini_agent.plugins import manager as manager_module
 
 
-@tool
+@tool(risk="read")
 def ping() -> str:
     """Ping."""
     return "pong"
@@ -106,7 +106,7 @@ class RequestScopedPlugin(Plugin):
     def get_tools(self, permissions):
         repos = self.repos
 
-        @tool(name="which_repos")
+        @tool(name="which_repos", risk="read")
         def which_repos() -> list:
             return repos or []
 

@@ -33,7 +33,8 @@ from .plugins import (
     WordPlugin,
     WorkspacePlugin,
 )
-from .session import JsonFileSessionStore, SessionStore
+from .session import JsonFileSessionStore, SessionStore, SQLiteSessionStore
+from .memory.sqlite import SQLiteLongTermMemory
 from .tools import (
     AgentProfile,
     JsonSchemaTool,
