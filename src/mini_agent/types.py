@@ -225,6 +225,9 @@ class LLMRequestRecord(BaseModel):
     trimmed_message_count: int
     context_window: int = 128_000
     context_usage_ratio: float = 0.0
+    context_input_tokens: int | None = None
+    context_measurement: str = "unknown"
+    capacity_source: str = "legacy"
     cache_strategy: str = "implicit_prefix"
     tool_names: list[str] = Field(default_factory=list)
     params: dict[str, Any] = Field(default_factory=dict)

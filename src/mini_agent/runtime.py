@@ -20,7 +20,7 @@ class EventSink:
         self.owner.store.append_event(self.task_id, event, data)
         if event == "approval_required":
             self.owner.store.task_status(self.task_id, "waiting_approval")
-        elif event in {"tool_end", "step_start"}:
+        elif event in {"tool_start", "tool_end", "step_start"}:
             self.owner.store.task_status(self.task_id, "running")
 
 
@@ -50,7 +50,7 @@ class RunManager:
             self._owner = None
             raise
 
-    def submit(self, session_id, request_id, payload, factory):
+    def submit(self, session_id, request_id, payload, factory, policy_resolver=None):
         self.start()
         if self._closing:
             raise SessionConflict("Runtime is shutting down")
@@ -67,6 +67,8 @@ class RunManager:
             count = db.execute("SELECT COUNT(*) FROM tasks WHERE ended_at IS NULL").fetchone()[0]
             if count >= 64:
                 raise SessionConflict("Task queue is full")
+            if policy_resolver:
+                payload = {**payload, "_permissions": policy_resolver(db)}
             task_id = new_id("run")
             db.execute("INSERT INTO tasks(id,session_id,request_id,fingerprint,payload,status,created_at) VALUES(?,?,?,?,?,?,?)",
                        (task_id, session_id, request_id, fingerprint, json.dumps(payload, ensure_ascii=False), "queued", utc_now_iso()))

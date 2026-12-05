@@ -64,6 +64,7 @@ class Tool:
         self.timeout = timeout
         self.is_subagent_tool = is_subagent_tool
         self.risk = risk
+        self.effect_scope = "external"  # Trusted registration metadata, never model input
         self._is_async = inspect.iscoroutinefunction(func)
 
     def require_risk(self) -> None:

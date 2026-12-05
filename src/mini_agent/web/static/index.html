@@ -60,7 +60,7 @@
     <main class="main-area">
       <header class="top-bar">
         <div class="top-bar-left">
-          <span class="brand-name">Mini Agent</span>
+          <button type="button" class="mobile-history-btn icon-btn" aria-label="会话列表">☰</button><span class="brand-name">Mini Agent</span>
 
           <!-- Multi-Repo Workspace Selector -->
           <div class="repo-picker-wrap">
@@ -171,7 +171,7 @@
                   <button class="composer-permission" id="btn-composer-permission" type="button" title="查看工具权限与审批设置">需要确认</button>
                 </div>
                 <div class="composer-right-actions">
-                  <span class="composer-activity" id="composer-activity" role="status" aria-label="就绪" title="就绪"></span>
+                  <button type="button" class="composer-activity context-ring" id="composer-activity" aria-label="上下文尚未统计" title="上下文尚未统计"></button>
                   <div class="model-picker-wrap">
                     <button
                       class="composer-model-btn"
@@ -633,5 +633,6 @@
   </aside>
   <script src="/static/app.js"></script>
   <script src="/static/delivery.js"></script>
+  <script src="/static/session-controls.js"></script>
 </body>
 </html>
