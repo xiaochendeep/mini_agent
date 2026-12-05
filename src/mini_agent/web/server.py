@@ -19,6 +19,11 @@ from ..agent import Agent, DEFAULT_SYSTEM_PROMPT
 from ..analytics import compute_usage_analytics
 from ..hooks import AgentHook, ApprovalBroker, ApprovalHook, ApprovalMode, ApprovalRequest
 from ..llm.base import LLMProvider
+from ..llm.responses import ResponsesProvider
+from ..delivery import DeliveryStore, DeliveryHook
+from ..execution.client import SessionWorkspace
+from .delivery_routes import install_delivery_routes
+from .execution_integration import wrap_tools, finish_workspace
 from ..llm.openai_compat import OpenAICompatibleProvider
 from ..mcp.config import McpServerConfig, load_mcp_servers_file, mask_secrets, restore_masked
 from ..mcp.hub import McpHub, format_exception
@@ -59,7 +64,7 @@ from ..runtime import RunManager
 
 
 class RuntimeConfig(BaseModel):
-    provider_mode: Literal["mock", "openai_compat"] = "mock"
+    provider_mode: Literal["mock", "openai_compat", "responses"] = "mock"
     base_url: str = Field(
         default_factory=lambda: os.environ.get("MINI_AGENT_BASE_URL", "https://api.openai.com/v1")
     )
@@ -67,6 +72,8 @@ class RuntimeConfig(BaseModel):
     model: str = Field(
         default_factory=lambda: os.environ.get("MINI_AGENT_MODEL", "gpt-4o-mini")
     )
+    reasoning_effort: str = "low"
+    max_output_tokens: int = 2048
     system_prompt: str = DEFAULT_SYSTEM_PROMPT
     max_steps: int = 8
     enable_subagent: bool = True
@@ -369,6 +376,8 @@ class SSEAgentHook(AgentHook):
 
 
 def _build_provider(cfg: RuntimeConfig) -> LLMProvider:
+    if cfg.provider_mode == "responses":
+        return ResponsesProvider(cfg.model,cfg.base_url,cfg.api_key,max_output_tokens=cfg.max_output_tokens,reasoning_effort=cfg.reasoning_effort)
     if cfg.provider_mode == "openai_compat":
         if not cfg.api_key.strip():
             raise HTTPException(
@@ -394,7 +403,7 @@ def _safe_config_view(cfg: RuntimeConfig) -> dict[str, Any]:
     data["has_api_key"] = bool(data.get("api_key"))
     data["api_key"] = ""
     data["plugin_configs"] = mask_secrets(data.get("plugin_configs") or {})
-    active_model = cfg.model if cfg.provider_mode == "openai_compat" else "gemini-demo-mock"
+    active_model = cfg.model if cfg.provider_mode != "mock" else "gemini-demo-mock"
     data["resolved_profile"] = resolve_model_profile(
         active_model,
         custom_context_window=cfg.custom_context_window,
@@ -467,6 +476,10 @@ def create_app(
     store_backend = SQLiteSessionStore(cfg.sessions_dir)
     memory_backend = SQLiteLongTermMemory(cfg.memory_dir)
     app.state.runs = RunManager(store_backend)
+    app.state.execution_url = os.environ.get("MINI_AGENT_EXECUTION_URL", "")
+    app.state.execution_token = os.environ.get("MINI_AGENT_EXECUTION_TOKEN", "")
+    delivery = DeliveryStore(base_data / "delivery.sqlite3")
+    install_delivery_routes(app, store_backend, base_data, delivery)
 
     @app.exception_handler(SessionConflict)
     async def session_conflict(request, exc):
@@ -841,7 +854,7 @@ def create_app(
         active_cfg: RuntimeConfig = app.state.config
         model_name = (
             active_cfg.model
-            if active_cfg.provider_mode == "openai_compat"
+            if active_cfg.provider_mode != "mock"
             else "gemini-demo-mock"
         )
         session = SessionRecord(
@@ -984,12 +997,31 @@ def create_app(
             else (existing_sess.active_repos if existing_sess else None)
         )
 
+        workspace = None
+        permissions = _get_permissions()
+        if app.state.execution_url:
+            workspace = SessionWorkspace(base_data, session_id, app.state.execution_url, app.state.execution_token, delivery, task_id)
+            repos = [r for r in _get_repo_manager().list_repos() if r.repo_id in (active_repos or [])]
+            uploads = [(p, p.parent.name + "_" + p.name) for p in (base_data / "attachments" / session_id).glob("*/*") if p.is_file()]
+            await workspace.reconnect()
+            workspace.seed(repos, uploads)
+            permissions = permissions.model_copy(update={"workspace_root":workspace.root,"exports_dir":workspace.root / "exports"})
+        if isinstance(provider, ResponsesProvider):
+            async def delta(text):
+                await queue.put({"event":"model_delta","data":{"run_id":task_id,"text":text}})
+            provider.on_delta = delta
+
         # Assemble active tools (built-in demo tools + enabled plugins)
         tools = build_demo_tools()
         assembled = await manager.assemble(
-            AssembleRequest(permissions=_get_permissions(), active_repos=active_repos),
+            AssembleRequest(permissions=permissions, active_repos=active_repos),
             reserved_names={t.name for t in tools},
         )
+        if workspace:
+            local_names = {"list_workspace_repos","list_repo_tree","search_code","read_repo_file","write_repo_file","edit_repo_file"}
+            assembled.tools = [t for t in assembled.tools if assembled.tool_owners.get(t.name) != "workspace" and t.name not in local_names]
+            assembled.tools.extend(workspace.tools(permissions))
+            assembled.tools = wrap_tools(assembled.tools, workspace, base_data)
         tools.extend(assembled.tools)
 
         async def _notify_approval(approval: ApprovalRequest) -> None:
@@ -1026,7 +1058,7 @@ def create_app(
         )
 
         effective_system_prompt = active_cfg.system_prompt
-        if active_repos:
+        if active_repos and not workspace:
             repo_mgr = _get_repo_manager()
             mounted_lines = []
             for rid in active_repos:
@@ -1043,6 +1075,8 @@ def create_app(
                     "Use list_repo_tree, search_code, read_repo_file, write_repo_file, and edit_repo_file across all of them:\n"
                     + "\n".join(mounted_lines)
                 )
+        if workspace:
+            effective_system_prompt += "\nUse list_dir/read_file/write_file/edit_file/execute_command for the SESSION working copy. Imported repositories live under repos/<repo_id>/, inputs under inputs/. Save deliverables under exports/. Shell text operations use emulation; Python, Node, tests and builds require the offline Kubernetes sandbox. Specify purpose=test/build for validation. No network or package downloads are available. Never claim a test succeeded without a successful real execution."
         plugin_prompt = assembled.system_prompt_suffix()
         if plugin_prompt:
             effective_system_prompt = f"{effective_system_prompt}\n\n{plugin_prompt}"
@@ -1068,7 +1102,7 @@ def create_app(
             cache_strategy=active_cfg.custom_cache_strategy,
             personalization=active_cfg.personalization,
             enable_suggestions=active_cfg.enable_suggestions,
-            hooks=[sse_hook, approval_hook, *assembled.hooks],
+            hooks=[sse_hook, approval_hook, DeliveryHook(delivery,session_id), *assembled.hooks],
             agent_profiles=assembled.agent_profiles,
         )
 
@@ -1077,7 +1111,17 @@ def create_app(
             store.save(agent.session_record)
 
 
-        return await agent.run(req.message, run_id=task_id)
+        try:
+            result = await agent.run(req.message, run_id=task_id)
+            if workspace:
+                await finish_workspace(workspace,base_data,approval_hook,agent,result)
+            return result
+        except BaseException as exc:
+            if agent.session_record.runs and agent.session_record.runs[-1].status == "completed":
+                agent.session_record.runs[-1].status = "cancelled" if isinstance(exc, asyncio.CancelledError) else "error"
+                store.save(agent.session_record)
+            delivery.interrupt(session_id,task_id)
+            raise
 
     def _submit_chat(session_id, req):
         if not req.message.strip():

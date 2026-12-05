@@ -57,10 +57,8 @@ def test_permissions_gate_write_and_shell_tools(tmp_path):
     assert _tools(tmp_path, allow_code_exec=True)["run_shell"].risk == "destructive"
 
 
-async def test_run_shell_executes_in_workspace(tmp_path):
+async def test_run_shell_never_executes_on_host(tmp_path):
     tools = _tools(tmp_path, allow_code_exec=True)
-    out = await tools["run_shell"].invoke({"command": f'"{sys.executable}" -c "print(40 + 2)"'})
-    assert out["exit_code"] == 0
-    assert out["stdout"].strip() == "42"
-    with pytest.raises(ValueError):
-        await tools["run_shell"].invoke({"command": "echo hi", "cwd": ".."})
+    with pytest.raises(RuntimeError, match="Direct host shell execution is disabled"):
+        await tools["run_shell"].invoke({"command": "echo unsafe > should-not-exist"})
+    assert not (tmp_path / "should-not-exist").exists()

@@ -4,7 +4,6 @@ from ..tools.files import atomic_output, atomic_write_text
 
 import os
 import re
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -190,25 +189,7 @@ class WorkspacePlugin(Plugin):
                 risk="destructive",
             )
             def run_shell(command: str, cwd: str = ".") -> dict[str, Any]:
-                workdir = _resolve(cwd)
-                try:
-                    proc = subprocess.run(
-                        command,
-                        shell=True,
-                        cwd=str(workdir),
-                        capture_output=True,
-                        text=True,
-                        encoding="utf-8",
-                        errors="replace",
-                        timeout=cfg.shell_timeout,
-                    )
-                except subprocess.TimeoutExpired:
-                    return {"exit_code": None, "error": f"timed out after {cfg.shell_timeout:.0f}s"}
-                return {
-                    "exit_code": proc.returncode,
-                    "stdout": _truncate(proc.stdout, cfg.max_shell_output_chars),
-                    "stderr": _truncate(proc.stderr, cfg.max_shell_output_chars),
-                }
+                raise RuntimeError("Direct host shell execution is disabled. Configure the execution manager.")
 
             tools.append(run_shell)
 

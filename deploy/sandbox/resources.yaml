@@ -1,0 +1,108 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mini-agent-sandbox
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: sandbox-quota, namespace: mini-agent-sandbox}
+spec:
+  hard:
+    pods: "4"
+    requests.cpu: "2"
+    requests.memory: 2Gi
+    limits.cpu: "4"
+    limits.memory: 4Gi
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: offline, namespace: mini-agent-sandbox}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress: []
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: sandbox-manager, namespace: mini-agent}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sandbox-manager, namespace: mini-agent-sandbox}
+rules:
+- apiGroups: [""]
+  resources: [pods]
+  verbs: [get, list, watch, create, delete]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sandbox-manager, namespace: mini-agent-sandbox}
+subjects:
+- {kind: ServiceAccount, name: sandbox-manager, namespace: mini-agent}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sandbox-manager}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: sandbox-checkpoints, namespace: mini-agent}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 10Gi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sandbox-manager, namespace: mini-agent}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: sandbox-manager}
+  template:
+    metadata:
+      labels: {app: sandbox-manager}
+    spec:
+      serviceAccountName: sandbox-manager
+      enableServiceLinks: false
+      securityContext: {runAsUser: 1000, runAsGroup: 1000, runAsNonRoot: true, fsGroup: 1000}
+      containers:
+      - name: manager
+        image: MANAGER_IMAGE
+        imagePullPolicy: Never
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: {drop: [ALL]}
+          seccompProfile: {type: RuntimeDefault}
+        env:
+        - {name: SANDBOX_IMAGE, value: RUNTIME_IMAGE}
+        - {name: SANDBOX_VERIFIED, value: "false"}
+        - {name: LANE_TOKENS_FILE, value: /identity/tokens.json}
+        - {name: PYTHONDONTWRITEBYTECODE, value: "1"}
+        ports: [{containerPort: 8080}]
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {cpu: "1", memory: 768Mi}
+        readinessProbe: {httpGet: {path: /health, port: 8080}}
+        volumeMounts:
+        - {name: checkpoints, mountPath: /data}
+        - {name: identities, mountPath: /identity, readOnly: true}
+        - {name: tmp, mountPath: /tmp}
+      volumes:
+      - name: checkpoints
+        persistentVolumeClaim: {claimName: sandbox-checkpoints}
+      - name: identities
+        secret: {secretName: sandbox-identities}
+      - {name: tmp, emptyDir: {sizeLimit: 128Mi}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: sandbox-manager, namespace: mini-agent}
+spec:
+  selector: {app: sandbox-manager}
+  ports: [{port: 8080, targetPort: 8080}]

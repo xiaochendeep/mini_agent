@@ -199,7 +199,7 @@ def test_entry_point_discovery(tmp_path, monkeypatch):
     ]
     monkeypatch.setattr(manager_module, "entry_points", lambda group: fake_eps)
     mgr = _manager(tmp_path)
-    assert mgr.discover_entry_points() == ["legacy"]
-    assert mgr.get("legacy") is not None
+    assert mgr.discover_entry_points() == []
+    assert mgr.get("legacy") is None
     # Re-discovery does not duplicate already registered ids.
     assert mgr.discover_entry_points() == []

@@ -91,6 +91,7 @@
           </span>
         </div>
         <div class="top-bar-right">
+          <button class="inspector-toggle-btn" id="btn-delivery">输出与来源</button>
           <button class="inspector-toggle-btn" id="btn-toggle-inspector">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="3" y="3" width="18" height="18" rx="3" />
@@ -445,6 +446,7 @@
               <div class="form-row">
                 <label>Provider 模式</label>
                 <select id="cfg-provider-mode">
+                  <option value="responses">Magpie / Responses</option>
                   <option value="mock">Demo Mock (零配置离线演示)</option>
                   <option value="openai_compat">OpenAI-Compatible API (DeepSeek / OpenAI / Claude 代理 / Qwen / Gemini)</option>
                 </select>
@@ -615,6 +617,18 @@
 
   <div class="approval-stack" id="approval-stack"></div>
 
+  <aside id="delivery-panel" class="delivery-panel hidden" aria-label="会话输出与来源">
+    <button id="delivery-close" type="button" aria-label="关闭输出面板">×</button>
+    <div id="delivery-content"></div>
+    <form id="delivery-add-form" class="hidden">
+      <h3>添加文件或链接</h3>
+      <input id="delivery-add-title" placeholder="标题（可选）" />
+      <input id="delivery-add-url" type="url" placeholder="https://…" />
+      <input id="delivery-add-file" type="file" multiple />
+      <button type="submit">添加</button><button type="button" id="delivery-add-cancel">取消</button>
+    </form>
+  </aside>
   <script src="/static/app.js"></script>
+  <script src="/static/delivery.js"></script>
 </body>
 </html>

@@ -1,0 +1,7 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "syscalls": [
+    {"names": ["socket", "socketpair"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1, "args": [{"index": 0, "value": 1, "op": "SCMP_CMP_NE"}]},
+    {"names": ["io_uring_setup", "io_uring_enter", "io_uring_register", "setns", "unshare", "bpf", "perf_event_open", "mount", "umount2", "pivot_root", "ptrace", "kexec_load", "init_module", "finit_module", "delete_module", "open_by_handle_at", "keyctl", "add_key", "request_key"], "action": "SCMP_ACT_ERRNO", "errnoRet": 1}
+  ]
+}

@@ -6,3 +6,9 @@
 !src/**
 **/__pycache__/
 **/*.pyc
+!requirements.lock
+!execution-worker/
+!execution-worker/**
+execution-worker/node_modules/
+!deploy/
+!deploy/sandbox/**

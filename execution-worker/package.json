@@ -1,0 +1,8 @@
+{
+  "name": "mini-agent-execution-worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "just-bash": "3.6.2"
+  }
+}
