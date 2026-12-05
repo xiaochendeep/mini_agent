@@ -24,6 +24,7 @@ from ..delivery import DeliveryStore, DeliveryHook
 from ..execution.client import SessionWorkspace
 from .delivery_routes import install_delivery_routes
 from .execution_integration import wrap_tools, finish_workspace
+from .session_controls import SessionControls, SessionApprovalHook
 from ..llm.openai_compat import OpenAICompatibleProvider
 from ..mcp.config import McpServerConfig, load_mcp_servers_file, mask_secrets, restore_masked
 from ..mcp.hub import McpHub, format_exception
@@ -52,6 +53,7 @@ from ..types import (
     ToolCall,
     ToolExecutionRecord,
     new_id,
+    utc_now_iso,
 )
 from .demo_provider import SmartDemoLLMProvider, build_demo_tools
 
@@ -102,7 +104,7 @@ class RuntimeConfig(BaseModel):
     auto_compact: bool = True
     compact_threshold_ratio: float = 0.80
     compact_mode: Literal["summarize", "watermark_trim"] = "summarize"
-    custom_context_window: int | None = None
+    custom_context_window: int | None = Field(default=None, gt=0)
     custom_cache_strategy: CacheStrategy | None = None
 
     # v2 Suggestions, Personalization & Usage Budgets
@@ -325,6 +327,14 @@ class SSEAgentHook(AgentHook):
             },
         )
 
+    async def on_context_usage(self, ctx, run_id, step_index, request):
+        if ctx.depth: return
+        await self._push("context_usage", {"run_id":run_id,"step_index":step_index,"model":request.model,
+            "context_window":request.context_window,"input_tokens":request.context_input_tokens,
+            "ratio":request.context_input_tokens/max(1,request.context_window),
+            "measurement":request.context_measurement,"capacity_source":request.capacity_source,
+            "timestamp":utc_now_iso()})
+
     async def on_compaction(
         self,
         ctx: AgentContext,
@@ -476,6 +486,8 @@ def create_app(
     store_backend = SQLiteSessionStore(cfg.sessions_dir)
     memory_backend = SQLiteLongTermMemory(cfg.memory_dir)
     app.state.runs = RunManager(store_backend)
+    controls = SessionControls(app,store_backend)
+    controls.install()
     app.state.execution_url = os.environ.get("MINI_AGENT_EXECUTION_URL", "")
     app.state.execution_token = os.environ.get("MINI_AGENT_EXECUTION_TOKEN", "")
     delivery = DeliveryStore(base_data / "delivery.sqlite3")
@@ -571,7 +583,11 @@ def create_app(
 
     @app.get("/api/config")
     async def get_config() -> dict[str, Any]:
-        return _safe_config_view(app.state.config)
+        result=_safe_config_view(app.state.config)
+        capacity=await controls.catalog.resolve(app.state.config)
+        result['resolved_profile']['context_window']=capacity['context_window']
+        result['resolved_profile']['capacity_source']=capacity['capacity_source']
+        return result
 
     @app.post("/api/config")
     async def update_config(payload: dict[str, Any]) -> dict[str, Any]:
@@ -989,6 +1005,8 @@ def create_app(
         long_term = _get_long_term()
         provider = _build_provider(active_cfg)
         sse_hook = SSEAgentHook(queue)
+        policy=json.loads(store.task(task_id)["payload"])["_permissions"]
+        capacity=await controls.catalog.resolve(active_cfg)
 
         existing_sess = store.load(session_id)
         active_repos = (
@@ -998,10 +1016,12 @@ def create_app(
         )
 
         workspace = None
-        permissions = _get_permissions()
+        permissions = PluginPermissions(file_access=policy['file_access'],allow_code_exec=policy['allow_code_exec'],
+            allow_network=policy['allow_network'],workspace_root=Path(active_cfg.workspace_root),
+            exports_dir=Path(active_cfg.exports_dir),repos_dir=Path(active_cfg.repos_dir))
         if app.state.execution_url:
             workspace = SessionWorkspace(base_data, session_id, app.state.execution_url, app.state.execution_token, delivery, task_id)
-            repos = [r for r in _get_repo_manager().list_repos() if r.repo_id in (active_repos or [])]
+            repos = [r for r in RepoManager(Path(active_cfg.repos_dir)).list_repos() if r.repo_id in (active_repos or [])]
             uploads = [(p, p.parent.name + "_" + p.name) for p in (base_data / "attachments" / session_id).glob("*/*") if p.is_file()]
             await workspace.reconnect()
             workspace.seed(repos, uploads)
@@ -1021,13 +1041,17 @@ def create_app(
             local_names = {"list_workspace_repos","list_repo_tree","search_code","read_repo_file","write_repo_file","edit_repo_file"}
             assembled.tools = [t for t in assembled.tools if assembled.tool_owners.get(t.name) != "workspace" and t.name not in local_names]
             assembled.tools.extend(workspace.tools(permissions))
+            for t in assembled.tools:
+                if assembled.tool_owners.get(t.name) in {'word','excel','pdf','ppt','data_analysis'}:
+                    t.effect_scope='session'
             assembled.tools = wrap_tools(assembled.tools, workspace, base_data)
         tools.extend(assembled.tools)
 
         async def _notify_approval(approval: ApprovalRequest) -> None:
             await queue.put({"event": "approval_required", "data": approval.model_dump()})
 
-        approval_hook = ApprovalHook(
+        approval_hook = SessionApprovalHook(
+            policy=policy,
             broker=app.state.approvals,
             mode=active_cfg.approval_mode,
             min_risk=active_cfg.approval_min_risk,
@@ -1098,7 +1122,8 @@ def create_app(
             auto_compact=active_cfg.auto_compact,
             compact_threshold_ratio=active_cfg.compact_threshold_ratio,
             compact_mode=active_cfg.compact_mode,
-            context_window=active_cfg.custom_context_window,
+            context_window=capacity["context_window"],
+            capacity_source=capacity["capacity_source"],
             cache_strategy=active_cfg.custom_cache_strategy,
             personalization=active_cfg.personalization,
             enable_suggestions=active_cfg.enable_suggestions,
@@ -1131,7 +1156,7 @@ def create_app(
         config = app.state.config.model_copy(deep=True)
         async def factory(task_id, sink):
             return await _run_chat(session_id, req, config, task_id, sink)
-        return app.state.runs.submit(session_id, req.request_id or new_id("req"), req.model_dump(exclude={"request_id"}), factory)
+        return app.state.runs.submit(session_id, req.request_id or new_id("req"), req.model_dump(exclude={"request_id"}), factory, policy_resolver=lambda db: controls.policy(session_id,config,db))
 
     @app.post("/api/sessions/{session_id}/runs", status_code=202)
     async def submit_run(session_id: str, req: ChatStreamRequest):

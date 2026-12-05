@@ -34,6 +34,7 @@ def wrap_tools(tools,workspace,base):
                 raise
         wrapped.append(JsonSchemaTool(original.name,original.description,call,
                                      original.to_openai_schema()['function']['parameters'],timeout=original.timeout,risk=original.risk))
+        wrapped[-1].effect_scope=getattr(original,"effect_scope","external")
     return wrapped
 
 

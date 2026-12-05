@@ -105,7 +105,6 @@ async function loadConfig() {
   $("#composer-model-name").textContent = isLive ? (state.config.model === "codex/gpt-6-luna" ? "GPT-6 Luna" : state.config.model) : "Mini Agent";
   $("#composer-model-tag").textContent = isLive ? "" : "Mock";
   $("#btn-composer-model").title = state.config.model || "模型设置";
-  $("#btn-composer-permission").textContent = state.config.file_access === "readonly" ? "只读访问" : state.config.approval_mode === "auto" ? "自动审批" : state.config.approval_mode === "deny" ? "写入受限" : "需要确认";
   $("#composer-effort").value = state.config.reasoning_effort || "low";
   $("#composer-effort").hidden = state.config.provider_mode !== "responses";
   $("#pop-item-live").dataset.mode = state.config.provider_mode === "responses" ? "responses" : "openai_compat";
@@ -119,24 +118,7 @@ async function loadConfig() {
 }
 
 function updateContextMeter() {
-  const pill = $("#ctx-meter-pill");
-  const session = state.activeSession;
-  const profile = state.config?.resolved_profile || { context_window: 128000, cache_strategy: "implicit_prefix" };
-  let ratio = 0;
-  let lastIn = 0;
-  if (session?.runs?.length) {
-    const lastRun = session.runs[session.runs.length - 1];
-    if (lastRun.steps?.length) {
-      const lastStep = lastRun.steps[lastRun.steps.length - 1];
-      ratio = lastStep.llm_request?.context_usage_ratio || 0;
-      lastIn = lastStep.llm_response?.usage?.input_tokens || 0;
-    }
-  }
-  const pct = Math.round(ratio * 100);
-  const thrPct = Math.round((state.config?.compact_threshold_ratio ?? 0.8) * 100);
-  pill.textContent = `Ctx ${pct}%`;
-  pill.classList.toggle("warn", pct >= thrPct - 10);
-  pill.title = `上下文 ${lastIn} / ${profile.context_window} tokens · Cache: ${profile.cache_strategy} · 自动压缩阈值: ${thrPct}%`;
+  if (typeof refreshSessionControls === 'function') refreshSessionControls();
 }
 
 async function loadRepos() {
@@ -881,7 +863,7 @@ function renderTokensTab() {
 
     <div class="panel-box">
       <h4>上下文窗口与 80% 压缩</h4>
-      <div class="kv-row"><span>当前占用率</span><strong>${ctxPct}% / ${req.context_window || 128000}</strong></div>
+      <div class="kv-row"><span>当前占用率</span><strong>${typeof contextSummary === "function" ? escHtml(contextSummary()) : "尚未统计"}</strong></div>
       <div class="kv-row"><span>已触发压缩次数</span><strong>${compactions.length}</strong></div>
     </div>
   `;
@@ -1085,7 +1067,9 @@ async function sendMessage(overrideText = null) {
       state.liveRun.duration_ms = Math.round(performance.now() - liveStart);
       const isMain = !data.ctx || data.ctx.depth === 0;
 
-      if (eventName === "model_delta") {
+      if (eventName === "context_usage") {
+        receiveContextUsage(sendSessionId,data);
+      } else if (eventName === "model_delta") {
         state.liveRun.final_answer += data.text || "";
       } else if (eventName === "step_start" && isMain) {
         state.liveRun.final_answer = "";
@@ -1809,12 +1793,12 @@ function closeModelPopover() {
 }
 
 function bindEvents() {
-  $("#btn-toggle-sidebar").addEventListener("click", () => $("#sidebar").classList.toggle("collapsed"));
+  $("#btn-toggle-sidebar").addEventListener("click", () => $("#sidebar").classList.toggle(matchMedia("(max-width:600px)").matches ? "mobile-open" : "collapsed"));
   $("#btn-new-chat").addEventListener("click", createNewSession);
   $("#btn-theme-toggle").addEventListener("click", toggleTheme);
   $("#btn-toggle-inspector").addEventListener("click", () => $("#inspector-drawer").classList.toggle("collapsed"));
 
-  $("#btn-composer-permission").addEventListener("click", () => openSettingsModal("plugins"));
+  $("#btn-composer-permission").addEventListener("click", () => openSessionPermissions());
   $("#composer-effort").addEventListener("change", async e => {
     const select=e.target;select.disabled=true;
     try { await api("/api/config", {method:"POST",body:JSON.stringify({reasoning_effort:select.value})}); await loadConfig(); }
@@ -2054,9 +2038,7 @@ async function refreshRuntime() {
     const tasks = await api(`/api/sessions/${sid}/runs`);
     if (sid !== state.activeSessionId) return;
     const active = tasks.filter(t => !t.ended_at);
-    $("#composer-activity").classList.toggle("busy", active.length > 0);
-    $("#composer-activity").setAttribute("aria-label", active.length ? "任务进行中" : "就绪");
-    $("#composer-activity").title = active.length ? "任务进行中" : "就绪";
+    refreshSessionControls();
     const labels = {queued: "排队中", running: "运行中", waiting_approval: "等待确认", cancelling: "停止中"};
     const box = $("#runtime-status");
     const markup = active.map(t => `<span>${escHtml(labels[t.status] || t.status)} <button type="button" class="btn-small" data-cancel-run="${escHtml(t.id)}" ${t.status === "cancelling" ? "disabled" : ""}>停止任务</button></span>`).join(" ");
