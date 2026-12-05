@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
-const lanes = process.argv.slice(2).length ? process.argv.slice(2) : ['lane-1','lane-2','lane-3','main'];
-const ports = {'lane-1':8781,'lane-2':8782,'lane-3':8783,main:8784};
+const lanes = process.argv.slice(2).length ? process.argv.slice(2) : ['codex','antigravity','hermes','deepseekharness','cursor','main'];
+const ports = {'codex':8781,'antigravity':8782,'hermes':8783,main:8784,deepseekharness:8785,cursor:8786};
 for (const lane of lanes) {
   const port=ports[lane]; assert(port, 'Unknown lane');
   const call = async (path, method='GET', body) => {
