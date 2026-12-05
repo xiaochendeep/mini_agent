@@ -102,8 +102,13 @@ function toggleTheme() {
 async function loadConfig() {
   state.config = await api("/api/config");
   const isLive = state.config.provider_mode !== "mock";
-  $("#composer-model-name").textContent = isLive ? state.config.model : "Mini Agent";
-  $("#composer-model-tag").textContent = isLive ? "Live" : "Mock";
+  $("#composer-model-name").textContent = isLive ? (state.config.model === "codex/gpt-6-luna" ? "GPT-6 Luna" : state.config.model) : "Mini Agent";
+  $("#composer-model-tag").textContent = isLive ? "" : "Mock";
+  $("#btn-composer-model").title = state.config.model || "模型设置";
+  $("#btn-composer-permission").textContent = state.config.file_access === "readonly" ? "只读访问" : state.config.approval_mode === "auto" ? "自动审批" : state.config.approval_mode === "deny" ? "写入受限" : "需要确认";
+  $("#composer-effort").value = state.config.reasoning_effort || "low";
+  $("#composer-effort").hidden = state.config.provider_mode !== "responses";
+  $("#pop-item-live").dataset.mode = state.config.provider_mode === "responses" ? "responses" : "openai_compat";
   $("#pop-check-mock").classList.toggle("hidden", isLive);
   $("#pop-check-live").classList.toggle("hidden", !isLive);
   $("#pop-live-name").textContent = state.config.model || "OpenAI-Compatible";
@@ -1809,6 +1814,13 @@ function bindEvents() {
   $("#btn-theme-toggle").addEventListener("click", toggleTheme);
   $("#btn-toggle-inspector").addEventListener("click", () => $("#inspector-drawer").classList.toggle("collapsed"));
 
+  $("#btn-composer-permission").addEventListener("click", () => openSettingsModal("plugins"));
+  $("#composer-effort").addEventListener("change", async e => {
+    const select=e.target;select.disabled=true;
+    try { await api("/api/config", {method:"POST",body:JSON.stringify({reasoning_effort:select.value})}); await loadConfig(); }
+    catch(error) { select.value=state.config.reasoning_effort || "low"; alert(error.message); }
+    finally {select.disabled=false;}
+  });
   $("#btn-open-settings").addEventListener("click", () => openSettingsModal("general"));
   $("#btn-open-repos-settings").addEventListener("click", () => {
     $("#repo-popover").classList.add("hidden");
@@ -2042,6 +2054,9 @@ async function refreshRuntime() {
     const tasks = await api(`/api/sessions/${sid}/runs`);
     if (sid !== state.activeSessionId) return;
     const active = tasks.filter(t => !t.ended_at);
+    $("#composer-activity").classList.toggle("busy", active.length > 0);
+    $("#composer-activity").setAttribute("aria-label", active.length ? "任务进行中" : "就绪");
+    $("#composer-activity").title = active.length ? "任务进行中" : "就绪";
     const labels = {queued: "排队中", running: "运行中", waiting_approval: "等待确认", cancelling: "停止中"};
     const box = $("#runtime-status");
     const markup = active.map(t => `<span>${escHtml(labels[t.status] || t.status)} <button type="button" class="btn-small" data-cancel-run="${escHtml(t.id)}" ${t.status === "cancelling" ? "disabled" : ""}>停止任务</button></span>`).join(" ");
