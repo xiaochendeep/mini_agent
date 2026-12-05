@@ -246,7 +246,6 @@
         <button class="snav-item" type="button" data-stab="models">⚡ 模型与缓存</button>
         <button class="snav-item" type="button" data-stab="usage">📈 用量统计</button>
         <button class="snav-item" type="button" data-stab="plugins">🧩 插件与能力</button>
-        <button class="snav-item" type="button" data-stab="repos">🐙 代码仓库 &amp; GitHub</button>
       </aside>
 
       <div class="settings-body">
@@ -563,6 +562,27 @@
             </div>
             <div class="plugins-grid" id="plugins-grid"></div>
             <div class="plugin-config-panel hidden" id="plugin-config-panel"></div>
+            <div class="hidden" id="github-workspace-panel">
+              <div class="s-group">
+                <h3>仓库下载授权（兼容已有登录）</h3>
+                <div id="github-auth-panel"></div>
+              </div>
+
+              <div class="s-group">
+                <h3>拉取 GitHub 或导入本地多个代码库</h3>
+                <div class="repo-add-grid">
+                  <div class="inline-input-row">
+                    <input type="text" id="repo-pull-input" placeholder="owner/repo 或 https://github.com/owner/repo" />
+                    <button type="button" class="btn-small" id="btn-pull-repo">拉取到本地</button>
+                  </div>
+                  <div class="inline-input-row">
+                    <input type="text" id="repo-local-input" placeholder="服务端代码目录绝对路径（容器内可访问的路径）" />
+                    <button type="button" class="btn-small" id="btn-register-local">导入本地目录</button>
+                  </div>
+                </div>
+                <div class="repos-list" id="settings-repos-list"></div>
+              </div>
+            </div>
 
             <div class="s-group" style="margin-top:14px;">
               <h3>MCP 服务器</h3>
@@ -581,29 +601,6 @@
                 <button type="button" class="btn-small primary" id="btn-mcp-save">保存</button>
               </div>
               <pre class="mcp-test-output hidden" id="mcp-test-output"></pre>
-            </div>
-          </div>
-
-          <!-- Tab 6: Repositories & GitHub OAuth -->
-          <div class="stab-panel hidden" id="stab-repos">
-            <div class="s-group">
-              <h3>GitHub 授权登录 (Device Flow)</h3>
-              <div id="github-auth-panel"></div>
-            </div>
-
-            <div class="s-group">
-              <h3>拉取 GitHub 或导入本地多个代码库</h3>
-              <div class="repo-add-grid">
-                <div class="inline-input-row">
-                  <input type="text" id="repo-pull-input" placeholder="owner/repo 或 https://github.com/owner/repo" />
-                  <button type="button" class="btn-small" id="btn-pull-repo">拉取到本地</button>
-                </div>
-                <div class="inline-input-row">
-                  <input type="text" id="repo-local-input" placeholder="本地代码目录绝对路径 (如 c:\Users\...\my_project)" />
-                  <button type="button" class="btn-small" id="btn-register-local">导入本地目录</button>
-                </div>
-              </div>
-              <div class="repos-list" id="settings-repos-list"></div>
             </div>
           </div>
 

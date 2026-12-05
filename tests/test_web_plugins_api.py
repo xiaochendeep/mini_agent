@@ -44,7 +44,7 @@ def test_plugin_catalog_config_and_approvals(tmp_path):
         assert ok["value"]["url"] == "https://grafana.example.com"
         assert client.get("/api/config").json()["plugin_configs"]["grafana"]["launch"] == "remote"
 
-        assert client.get("/api/plugins/github/config").status_code == 400
+        assert client.get("/api/plugins/github/config").status_code == 200
         assert client.get("/api/plugins/nope/health").status_code == 404
 
         assert client.get("/api/approvals").json() == []
