@@ -20,7 +20,8 @@ k(['-n','kube-system','rollout','status','daemonset/kube-network-policies','--ti
 run('docker',['--context','colima-mini-agent','exec','mini-agent-control-plane','mkdir','-p','/var/lib/kubelet/seccomp']);
 run('docker',['--context','colima-mini-agent','exec','-i','mini-agent-control-plane','sh','-c','cat > /var/lib/kubelet/seccomp/mini-agent-offline.json'],readFileSync('deploy/sandbox/offline-seccomp.json'));
 const old=k(['-n','mini-agent','get','secret','sandbox-identities','--ignore-not-found','-o','json'],undefined,true);
-const tokens=old.trim()?JSON.parse(Buffer.from(JSON.parse(old).data['tokens.json'],'base64')):Object.fromEntries(['main','lane-1','lane-2','lane-3'].map(n=>[n,randomBytes(32).toString('hex')]));
+const tokens=old.trim()?JSON.parse(Buffer.from(JSON.parse(old).data['tokens.json'],'base64')):Object.fromEntries(['main','codex','antigravity','hermes','deepseekharness','cursor'].map(n=>[n,randomBytes(32).toString('hex')]));
+for(const lane of ['main','codex','antigravity','hermes','deepseekharness','cursor']) tokens[lane]??=randomBytes(32).toString('hex');
 apply({apiVersion:'v1',kind:'Secret',metadata:{name:'sandbox-identities',namespace:'mini-agent'},stringData:{'tokens.json':JSON.stringify(tokens)}});
 for(const [lane,token] of Object.entries(tokens))apply({apiVersion:'v1',kind:'Secret',metadata:{name:'execution-identity-'+lane,namespace:'mini-agent'},stringData:{token}});
 apply(readFileSync('deploy/sandbox/resources.yaml','utf8').replace('MANAGER_IMAGE',images.manager).replace('RUNTIME_IMAGE',images.runtime));

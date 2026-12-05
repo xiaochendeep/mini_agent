@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-all}"
 SOURCE="${2:-remote}"
 case "$SOURCE" in remote|--working-tree) ;; *) echo "Source must be remote or --working-tree" >&2; exit 2;; esac
-case "$TARGET" in all|lane-1|lane-2|lane-3|main) ;; *) echo "Usage: $0 [all|lane-1|lane-2|lane-3|main]" >&2; exit 2;; esac
+case "$TARGET" in all|codex|antigravity|hermes|deepseekharness|cursor|main) ;; *) echo "Usage: $0 [all|codex|antigravity|hermes|deepseekharness|cursor|main]" >&2; exit 2;; esac
 export DOCKER_CONTEXT=colima-mini-agent
 CTX=kind-mini-agent
 for tool in git docker colima kind kubectl; do command -v "$tool" >/dev/null || { echo "Missing: $tool" >&2; exit 1; }; done
@@ -20,14 +20,16 @@ if [[ "$SOURCE" == --working-tree ]]; then
   local_sha="$(git -C "$ROOT" rev-parse HEAD)"
   fingerprint="$(cd "$ROOT" && { git ls-files --cached --others --exclude-standard src pyproject.toml Dockerfile README.md .dockerignore | LC_ALL=C sort | while IFS= read -r path; do shasum -a 256 "$path"; done; } | shasum -a 256 | cut -d ' ' -f 1)"
 fi
-for branch in lane-1 lane-2 lane-3 main; do
+for branch in codex antigravity hermes deepseekharness cursor main; do
   [[ "$TARGET" == all || "$TARGET" == "$branch" ]] || continue
   ns=mini-agent
   case "$branch" in
-    lane-1) port=30081;;
-    lane-2) port=30082;;
-    lane-3) port=30083;;
-    main) port=30084;;
+    codex) port=30081; pvc=data-lane-1;;
+    antigravity) port=30082; pvc=data-lane-2;;
+    hermes) port=30083; pvc=data-lane-3;;
+    main) port=30084; pvc=data-main;;
+    deepseekharness) port=30085; pvc=data-deepseekharness;;
+    cursor) port=30086; pvc=data-cursor;;
   esac
   if [[ "$SOURCE" == --working-tree ]]; then
     sha="$local_sha"
@@ -48,7 +50,7 @@ for branch in lane-1 lane-2 lane-3 main; do
     touch "$TMP/built-$sha"
   fi
   kubectl --context "$CTX" create namespace "$ns" --dry-run=client -o yaml | kubectl --context "$CTX" apply -f -
-  sed -e "s/LANE_NAME/$branch/g" -e "s/IMAGE_REF/$image/g" -e "s/NODE_PORT/$port/g" "$ROOT/deploy/app.yaml" | kubectl --context "$CTX" -n "$ns" apply -f -
+  sed -e "s/PVC_NAME/$pvc/g" -e "s/LANE_NAME/$branch/g" -e "s/IMAGE_REF/$image/g" -e "s/NODE_PORT/$port/g" "$ROOT/deploy/app.yaml" | kubectl --context "$CTX" -n "$ns" apply -f -
   kubectl --context "$CTX" -n "$ns" annotate deployment "$branch" "mini-agent/branch=$branch" "mini-agent/commit=$sha" --overwrite
   kubectl --context "$CTX" -n "$ns" annotate deployment "$branch" "mini-agent/source=$SOURCE" --overwrite
   kubectl --context "$CTX" -n "$ns" rollout status "deployment/$branch" --timeout=180s

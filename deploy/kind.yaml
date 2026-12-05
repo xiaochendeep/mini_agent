@@ -7,3 +7,5 @@ nodes:
   - {containerPort: 30082, hostPort: 8782, listenAddress: "127.0.0.1"}
   - {containerPort: 30083, hostPort: 8783, listenAddress: "127.0.0.1"}
   - {containerPort: 30084, hostPort: 8784, listenAddress: "127.0.0.1"}
+  - {containerPort: 30085, hostPort: 8785, listenAddress: "127.0.0.1"}
+  - {containerPort: 30086, hostPort: 8786, listenAddress: "127.0.0.1"}

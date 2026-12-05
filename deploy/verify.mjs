@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 const lanes = [
-  ['lane-1', 8781, 'mini-agent'],
-  ['lane-2', 8782, 'mini-agent'],
-  ['lane-3', 8783, 'mini-agent'],
+  ['codex', 8781, 'mini-agent'],
+  ['antigravity', 8782, 'mini-agent'],
+  ['hermes', 8783, 'mini-agent'],
   ['main', 8784, 'mini-agent'],
+  ['deepseekharness', 8785, 'mini-agent'],
+  ['cursor', 8786, 'mini-agent'],
 ];
 const records = [];
 async function request(port, path, method = 'GET', body, attempt = 0) {

@@ -1,9 +1,10 @@
-param([ValidateSet("all", "lane-1", "lane-2", "lane-3", "main")][string]$Branch = "all")
+param([ValidateSet("all", "codex", "antigravity", "hermes", "deepseekharness", "cursor", "main")][string]$Branch = "all")
 $ErrorActionPreference = "Stop"
 function Check([string]$step) { if ($LASTEXITCODE -ne 0) { throw "$step failed ($LASTEXITCODE)" } }
 $cluster = "mini-agent"
 $ctx = "kind-$cluster"
-$ports = [ordered]@{"lane-1"=30081; "lane-2"=30082; "lane-3"=30083; "main"=30084}
+$ports = [ordered]@{"codex"=30081; "antigravity"=30082; "hermes"=30083; "main"=30084; "deepseekharness"=30085; "cursor"=30086}
+$pvcs = @{codex="data-lane-1"; antigravity="data-lane-2"; hermes="data-lane-3"; main="data-main"; deepseekharness="data-deepseekharness"; cursor="data-cursor"}
 Push-Location (Split-Path $PSScriptRoot)
 try {
     git fetch origin
@@ -40,7 +41,7 @@ try {
             $namespaceYaml | kubectl --context $ctx apply -f -
             Check "create namespace"
             $manifest = Get-Content "$PSScriptRoot/app.yaml" -Raw
-            $manifest.Replace("LANE_NAME",$ref).Replace("IMAGE_REF",$image).Replace("NODE_PORT",[string]$ports[$ref]) | kubectl --context $ctx -n $ns apply -f -
+            $manifest.Replace("PVC_NAME",$pvcs[$ref]).Replace("LANE_NAME",$ref).Replace("IMAGE_REF",$image).Replace("NODE_PORT",[string]$ports[$ref]) | kubectl --context $ctx -n $ns apply -f -
             Check "apply $ns"
             kubectl --context $ctx -n $ns rollout status "deployment/$ref" --timeout=180s
             Check "rollout $ns"
