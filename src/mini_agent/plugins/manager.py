@@ -72,21 +72,9 @@ class PluginManager:
         self._states[plugin.id] = _PluginState(plugin=plugin)
 
     def discover_entry_points(self) -> list[str]:
-        """Load third-party plugins published under the `mini_agent.plugins` entry-point group."""
-        loaded: list[str] = []
-        for ep in entry_points(group=ENTRY_POINT_GROUP):
-            try:
-                obj = ep.load()
-                plugin = obj() if callable(obj) else obj
-                if not isinstance(plugin, Plugin):
-                    raise TypeError(f"entry point did not produce a Plugin (got {type(plugin).__name__})")
-                if plugin.id in self._states:
-                    continue
-                self.register(plugin)
-                loaded.append(plugin.id)
-            except Exception as exc:
-                logger.warning("Failed to load plugin entry point %s: %s", ep.name, exc)
-        return loaded
+        """Executable third-party plugins are disabled; use the controlled MCP boundary."""
+        # External executable plugins require a dedicated sandbox adapter.
+        return []
 
     def get(self, plugin_id: str) -> Plugin | None:
         state = self._states.get(plugin_id)

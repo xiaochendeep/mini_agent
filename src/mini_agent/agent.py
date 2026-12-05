@@ -594,6 +594,7 @@ class Agent:
                         role="assistant",
                         content=llm_response.content,
                         reasoning_content=llm_response.reasoning_content,
+                        response_items=llm_response.response_items,
                         tool_calls=list(llm_response.tool_calls),
                     )
                 )

@@ -111,6 +111,7 @@ class Message(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str = ""
     reasoning_content: str | None = None
+    response_items: list[dict[str, Any]] = Field(default_factory=list)
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     name: str | None = None
@@ -237,6 +238,7 @@ class LLMResponseRecord(BaseModel):
     model: str = ""
     content: str = ""
     reasoning_content: str | None = None
+    response_items: list[dict[str, Any]] = Field(default_factory=list)
     finish_reason: str | None = None
     latency_ms: float = 0.0
     retry_count: int = 0

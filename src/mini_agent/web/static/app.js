@@ -101,7 +101,7 @@ function toggleTheme() {
 
 async function loadConfig() {
   state.config = await api("/api/config");
-  const isLive = state.config.provider_mode === "openai_compat";
+  const isLive = state.config.provider_mode !== "mock";
   $("#composer-model-name").textContent = isLive ? state.config.model : "Mini Agent";
   $("#composer-model-tag").textContent = isLive ? "Live" : "Mock";
   $("#pop-check-mock").classList.toggle("hidden", isLive);
@@ -624,6 +624,8 @@ function countSubagents(run) {
 }
 
 function renderToolExecution(ex) {
+  let executionBackend = "";
+  try { const result=JSON.parse(ex.output); executionBackend = result.backend === "virtual" ? "仿真 Shell" : result.backend === "sandbox" ? "Kubernetes 沙箱" : ""; } catch {}
   const badge = ex.is_error
     ? `<span class="badge-err">Error · ${ex.duration_ms}ms</span>`
     : `<span class="badge-ok">OK · ${ex.duration_ms}ms · ${ex.output_chars} chars</span>`;
@@ -645,7 +647,7 @@ function renderToolExecution(ex) {
   return `
     <div class="tool-card">
       <div class="tool-card-head">
-        <span class="tool-name">${escHtml(ex.tool_name)}</span>
+        <span class="tool-name">${escHtml(ex.tool_name)}${executionBackend ? ` · ${executionBackend}` : ""}</span>
         ${badge}
       </div>
       <pre class="code-mini">${escHtml(argsJson)}</pre>
@@ -1078,7 +1080,10 @@ async function sendMessage(overrideText = null) {
       state.liveRun.duration_ms = Math.round(performance.now() - liveStart);
       const isMain = !data.ctx || data.ctx.depth === 0;
 
-      if (eventName === "step_start" && isMain) {
+      if (eventName === "model_delta") {
+        state.liveRun.final_answer += data.text || "";
+      } else if (eventName === "step_start" && isMain) {
+        state.liveRun.final_answer = "";
         state.liveRun.liveStatus = `Step ${data.step_index} 思考中`;
         state.liveRun.steps.push({
           step_index: data.step_index,
@@ -1239,7 +1244,7 @@ async function openSettingsModal(initialTab = "general") {
 
   const prof = c.resolved_profile || {};
   $("#model-profile-banner").innerHTML = `当前模型匹配档案：<strong>${escHtml(prof.display_name || "Mock")}</strong> · Context Window: <strong>${prof.context_window || 128000}</strong> · Cache 策略: <strong>${escHtml(prof.cache_strategy || "implicit_prefix")}</strong>`;
-  $("#openai-fields").classList.toggle("hidden", $("#cfg-provider-mode").value !== "openai_compat");
+  $("#openai-fields").classList.toggle("hidden", $("#cfg-provider-mode").value === "mock");
 
   switchSettingsTab(initialTab);
   $("#settings-modal").classList.remove("hidden");
@@ -1858,7 +1863,7 @@ function bindEvents() {
   });
 
   $("#cfg-provider-mode").addEventListener("change", (e) => {
-    $("#openai-fields").classList.toggle("hidden", e.target.value !== "openai_compat");
+    $("#openai-fields").classList.toggle("hidden", e.target.value === "mock");
   });
 
   document.querySelectorAll("#usage-granularity .seg-btn").forEach((btn) => {
@@ -1973,10 +1978,11 @@ function bindEvents() {
 
   $("#btn-upload-file").addEventListener("click", () => $("#file-upload-input").click());
   $("#file-upload-input").addEventListener("change", async (e) => {
+    if (!state.activeSessionId) await createNewSession();
     for (const file of e.target.files) {
       const fd = new FormData();
       fd.append("file", file);
-      const uploaded = await api("/api/files/upload", { method: "POST", body: fd });
+      const uploaded = await api(`/api/sessions/${state.activeSessionId}/files`, { method: "POST", body: fd });
       state.attachedFiles.push(uploaded);
     }
     e.target.value = "";

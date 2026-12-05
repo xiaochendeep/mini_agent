@@ -1148,3 +1148,22 @@ html, body {
 /* Keep cancellation reachable above the mobile inspector and outside approval cards. */
 .runtime-status:not(:empty) { position: relative; z-index: 40; display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 16px; background: var(--bg-canvas); max-height: 130px; overflow: auto; }
 .runtime-status > span { display: inline-flex; align-items: center; gap: 8px; }
+
+/* Session outputs and evidence. */
+.delivery-panel {position:fixed;right:20px;top:75px;width:min(430px,calc(100vw - 32px));max-height:calc(100vh - 100px);overflow:auto;z-index:45;background:var(--surface,#fff);color:var(--text,#202124);border:1px solid #dadce0;border-radius:24px;padding:24px;box-shadow:0 12px 50px #0002;}
+#delivery-close {float:right;background:none;border:0;font-size:24px;cursor:pointer;}
+.delivery-runtime {font-size:12px;color:#68707a;margin:16px 0;}
+.delivery-group {border-bottom:1px solid #e7e9ec;padding:12px 0;}
+.delivery-group header {display:flex;align-items:center;justify-content:space-between;}
+.delivery-group h3 {font-size:18px;font-weight:500;color:#73777b;margin:8px 0;}
+.delivery-group button,#delivery-show-all {background:none;border:0;color:#73777b;cursor:pointer;}
+.delivery-group header button {font-size:25px;}
+.delivery-row {display:flex;align-items:flex-start;gap:12px;padding:12px 6px;border-radius:10px;}
+.delivery-row:hover {background:#8881;}
+.delivery-row>div {min-width:0;flex:1;}
+.delivery-row a {display:block;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-decoration:none;}
+.delivery-row small {display:block;font-size:11px;color:#89909a;margin-top:4px;}
+.delivery-origin {font-size:11px;padding:4px 0;}
+#delivery-show-all {padding:18px 0 0;font-size:15px;}
+#delivery-add-form {margin-top:16px;}
+#delivery-add-form input {display:block;box-sizing:border-box;width:100%;margin:8px 0;padding:8px;border:1px solid #dadce0;border-radius:8px;}
