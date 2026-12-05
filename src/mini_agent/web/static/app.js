@@ -1171,10 +1171,14 @@ const STAB_TITLES = {
   models: "模型与缓存",
   usage: "用量统计",
   plugins: "插件与能力",
-  repos: "代码仓库 & GitHub",
 };
 
 function switchSettingsTab(stab) {
+  if (stab === "repos") {
+    switchSettingsTab("plugins");
+    openPluginConfig("github");
+    return;
+  }
   document.querySelectorAll(".snav-item").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-stab") === stab);
   });
@@ -1184,10 +1188,7 @@ function switchSettingsTab(stab) {
   $("#settings-panel-title").textContent = STAB_TITLES[stab] || "设置";
   if (stab === "usage") loadUsageAnalytics();
   if (stab === "plugins") loadPlugins();
-  if (stab === "repos") {
-    loadGithubStatus();
-    loadRepos();
-  }
+
 }
 
 async function openSettingsModal(initialTab = "general") {
@@ -1404,7 +1405,7 @@ function renderSchemaField(key, prop, value) {
     return `<div class="form-row"><label>${label}</label><select ${attrs}>${opts}</select></div>`;
   }
   if (kind === "number" || kind === "string") {
-    const type = kind === "number" ? "number" : "text";
+    const type = kind === "number" ? "number" : prop.format === "password" ? "password" : "text";
     return `<div class="form-row"><label>${label}</label><input type="${type}" ${attrs} value="${escHtml(value ?? "")}" /></div>`;
   }
   return `<div class="form-row"><label>${label}</label><textarea rows="6" spellcheck="false" ${attrs}>${escHtml(JSON.stringify(value ?? null, null, 2))}</textarea></div>`;
@@ -1412,12 +1413,14 @@ function renderSchemaField(key, prop, value) {
 
 async function openPluginConfig(pluginId) {
   const panel = $("#plugin-config-panel");
+  $("#github-workspace-panel").classList.add("hidden");
   const data = await api(`/api/plugins/${pluginId}/config`);
   const props = (data.schema && data.schema.properties) || {};
   const value = data.value || {};
   panel.innerHTML = `
     <div class="s-group">
-      <h3>插件配置：${escHtml(pluginId)}</h3>
+      <h3>${pluginId === "github" ? "GitHub 与代码仓库" : `插件配置：${escHtml(pluginId)}`}</h3>
+      ${pluginId === "github" ? `<p class="hint">MCP 用于远程读取代码、Issue 和 PR；仓库下载与本地目录在下方管理。保存后可在插件卡片查看连接状态，或点击「重连 / 刷新」。</p>` : ""}
       <p class="hint">显示为 ******** 的值为已保存的密钥，保持不变即可；推荐使用 \${ENV_VAR} 引用环境变量。</p>
       ${Object.entries(props).map(([k, p]) => renderSchemaField(k, p, value[k])).join("")}
       <div style="display:flex;gap:8px;">
@@ -1426,9 +1429,16 @@ async function openPluginConfig(pluginId) {
       </div>
     </div>`;
   panel.classList.remove("hidden");
-  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (pluginId === "github") {
+    $("#github-workspace-panel").classList.remove("hidden");
+    await Promise.all([loadGithubStatus(), loadRepos()]);
+  }
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
 
-  $("#btn-plugin-config-close").addEventListener("click", () => panel.classList.add("hidden"));
+  $("#btn-plugin-config-close").addEventListener("click", () => {
+    panel.classList.add("hidden");
+    $("#github-workspace-panel").classList.add("hidden");
+  });
   $("#btn-plugin-config-save").addEventListener("click", async () => {
     const payload = {};
     try {
@@ -1447,6 +1457,7 @@ async function openPluginConfig(pluginId) {
     try {
       await api(`/api/plugins/${pluginId}/config`, { method: "PUT", body: JSON.stringify(payload) });
       panel.classList.add("hidden");
+      $("#github-workspace-panel").classList.add("hidden");
       await loadPlugins();
     } catch (err) {
       alert(`保存失败：${err.message}`);
@@ -1676,7 +1687,7 @@ function renderGithubPanel() {
     </div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:4px;">
       <button type="button" class="btn-small primary" id="btn-gh-device-start">使用 GitHub 登录</button>
-      <span class="hint">一次配置 Client ID 后所有同事可复用，Token 各自保存在本机。</span>
+      <span class="hint">Client ID 可复用；授权凭证保存在当前服务的数据目录，同一实例共享。</span>
     </div>
     <div id="gh-device-box" class="hidden"></div>
     <details style="margin-top:6px;">

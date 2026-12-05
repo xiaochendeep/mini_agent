@@ -18,7 +18,9 @@ from pydantic import BaseModel, Field
 
 from ..tools.base import Tool, tool
 from ..types import utc_now_iso
-from .base import AssembleRequest, Plugin, PluginPermissions, safe_resolve_path
+from .base import AssembleRequest, PluginContext, PluginHealth, PluginPermissions, safe_resolve_path
+from .mcp_plugin import McpBackedPlugin
+from ..mcp.config import McpServerConfig
 
 DEFAULT_GITHUB_CLIENT_ID = os.environ.get("MINI_AGENT_GITHUB_CLIENT_ID", "").strip()
 _IGNORED_DIRS = {
@@ -504,13 +506,21 @@ class RepoManager:
         return entry
 
 
-class GitHubWorkspacePlugin(Plugin):
+class GitHubPluginConfig(BaseModel):
+    mcp_enabled: bool = Field(default=False, title="连接 GitHub MCP")
+    mcp_url: str = Field(default="https://api.githubcopilot.com/mcp/", title="MCP 服务地址")
+    mcp_token: str = Field(default="", title="MCP Personal Access Token", description="支持 ${GITHUB_MCP_TOKEN} 环境变量；独立于下方仓库下载授权。", json_schema_extra={"format": "password"})
+    mcp_readonly: bool = Field(default=True, title="MCP 只读模式", description="关闭后，写入工具仍遵循全局审批策略。")
+
+
+class GitHubWorkspacePlugin(McpBackedPlugin):
     """Cross-repository unified code reading + GitHub metadata tools without repository isolation."""
 
     id = "github"
-    name = "GitHub 与多仓库联合看代码"
-    description = "连接 GitHub 授权拉取代码，并支持同时挂载多个本地/远端仓库无隔离联合检索与阅读。"
+    name = "GitHub 与代码仓库"
+    description = "通过 MCP 访问 GitHub；统一管理仓库下载授权、本地导入和多仓库代码阅读。"
     category = "code"
+    config_model = GitHubPluginConfig
 
     def __init__(
         self,
@@ -519,18 +529,55 @@ class GitHubWorkspacePlugin(Plugin):
         active_repo_ids: list[str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
+        super().__init__()
+        self.config = GitHubPluginConfig()
         self.repo_manager = repo_manager
         self.auth_manager = auth_manager
         self.active_repo_ids = list(active_repo_ids) if active_repo_ids is not None else None
         self._transport = transport
 
+    def apply_config(self, ctx: PluginContext) -> None:
+        self.config = ctx.config if isinstance(ctx.config, GitHubPluginConfig) else GitHubPluginConfig()
+        self._skipped = {}
+        self._network_allowed = ctx.permissions.allow_network
+
+    def server_configs(self) -> dict[str, McpServerConfig]:
+        if not self.config.mcp_enabled:
+            return {}
+        if not self._network_allowed:
+            self._skipped["github"] = "全局网络权限已关闭"
+            return {}
+        cfg = McpServerConfig(
+            url=self.config.mcp_url,
+            headers={"Authorization": f"Bearer {self.config.mcp_token}",
+                     **({"X-MCP-Readonly": "true"} if self.config.mcp_readonly else {})},
+            readonly=self.config.mcp_readonly,
+        )
+        if not cfg.expanded().headers["Authorization"].removeprefix("Bearer ").strip():
+            self._skipped["github"] = "请配置 MCP Token 或对应环境变量"
+            return {}
+        return {"github": cfg}
+
+    def tool_prefix(self, server: str) -> str:
+        return "github_mcp__"
+
+    def health(self) -> PluginHealth:
+        if not self.config.mcp_enabled:
+            return PluginHealth(message="本地仓库可用 · MCP 未连接")
+        return super().health()
+
     def for_request(self, request: AssembleRequest) -> GitHubWorkspacePlugin:
-        return GitHubWorkspacePlugin(
+        bound = GitHubWorkspacePlugin(
             repo_manager=RepoManager(request.permissions.repos_dir, transport=self.repo_manager._transport),
             auth_manager=self.auth_manager,
             active_repo_ids=request.active_repos,
             transport=self._transport,
         )
+        bound.config = self.config
+        bound._hub = self._hub
+        bound._servers = self._servers
+        bound._skipped = self._skipped
+        return bound
 
     def _selected_repos(self, filter_ids: list[str] | None = None) -> list[RepoEntry]:
         all_repos = self.repo_manager.list_repos()
@@ -545,7 +592,11 @@ class GitHubWorkspacePlugin(Plugin):
         return all_repos
 
     def get_tools(self, permissions: PluginPermissions) -> list[Tool]:
-        plugin = self
+        # Sync repository tools run in cancellable subprocesses. Capture only
+        # repository state, never the live MCP hub/event loop or its credentials.
+        plugin = GitHubWorkspacePlugin(
+            self.repo_manager, self.auth_manager, self.active_repo_ids, self._transport
+        )
 
         @tool(
             name="list_workspace_repos",
@@ -738,4 +789,4 @@ class GitHubWorkspacePlugin(Plugin):
 
             tools.append(github_repo_info)
 
-        return tools
+        return tools + super().get_tools(permissions)
