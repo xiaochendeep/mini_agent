@@ -75,6 +75,7 @@ class Agent:
         compact_mode: Literal["summarize", "watermark_trim"] = "summarize",
         context_window: int | None = None,
         cache_strategy: CacheStrategy | None = None,
+        capacity_source: str = "catalog_fallback",
         personalization: PersonalizationConfig | None = None,
         enable_suggestions: bool = False,
         hooks: list[AgentHook] | None = None,
@@ -110,6 +111,7 @@ class Agent:
             custom_context_window=context_window,
             custom_cache_strategy=cache_strategy,
         )
+        self.capacity_source = capacity_source
         self.enable_suggestions = enable_suggestions
         self.hooks = list(hooks or [])
         self.agent_profiles: dict[str, AgentProfile] = {p.name: p for p in (agent_profiles or [])}
@@ -429,6 +431,8 @@ class Agent:
             record_input_messages=self.record_input_messages,
             raise_on_error=False,
             hooks=self.hooks,
+            context_window=self.model_profile.context_window if not self.subagent_provider else None,
+            capacity_source=self.capacity_source if not self.subagent_provider else "catalog_fallback",
             agent_profiles=list(self.agent_profiles.values()),
         )
 
@@ -553,7 +557,7 @@ class Agent:
                         self._persist_session()
 
                 llm_messages, memory_trace = self.memory.build_llm_messages(self.effective_system_prompt)
-                est_tokens = estimate_messages_tokens(llm_messages)
+                est_tokens = estimate_messages_tokens(llm_messages) + (len(json.dumps(tool_schemas,ensure_ascii=False)) + 3)//4
                 ctx_ratio = round(
                     min(1.0, est_tokens / max(1, self.model_profile.context_window)),
                     4,
@@ -565,6 +569,9 @@ class Agent:
                     trimmed_message_count=memory_trace.short_term_trimmed_messages,
                     context_window=self.model_profile.context_window,
                     context_usage_ratio=ctx_ratio,
+                    context_input_tokens=est_tokens,
+                    context_measurement="estimate",
+                    capacity_source=self.capacity_source,
                     cache_strategy=self.model_profile.cache_strategy,
                     tool_names=list(tool_names),
                     params=params.model_dump() if params else {},
@@ -575,17 +582,21 @@ class Agent:
                     ),
                 )
 
+                await self._emit_hook("on_context_usage", self.context, run_record.run_id, step_index, req_record)
                 llm_response: LLMResponseRecord = await self.provider.generate(
                     messages=llm_messages,
                     tools=tool_schemas or None,
                     params=params,
                 )
                 if llm_response.usage.input_tokens > 0:
+                    req_record.context_input_tokens = llm_response.usage.input_tokens
+                    req_record.context_measurement = "actual"
                     last_known_input_tokens = llm_response.usage.input_tokens
                     req_record.context_usage_ratio = round(
                         min(1.0, llm_response.usage.input_tokens / max(1, self.model_profile.context_window)),
                         4,
                     )
+                await self._emit_hook("on_context_usage", self.context, run_record.run_id, step_index, req_record)
                 await self._emit_hook("on_llm_end", self.context, run_record.run_id, step_index, llm_response)
 
                 # Record assistant turn in working memory

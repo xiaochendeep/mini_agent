@@ -118,6 +118,7 @@ class SessionWorkspace:
         result=[list_dir,read_file]
         if permissions.file_access!='readonly':result.extend([write_file,edit_file])
         if permissions.allow_code_exec:result.extend([execute_command,run_shell])
+        for t in result:t.effect_scope="session"
         return result
 
     def changes(self):

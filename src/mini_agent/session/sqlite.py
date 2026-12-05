@@ -96,6 +96,8 @@ class SQLiteSessionStore(SessionStore):
             db.execute("BEGIN IMMEDIATE")
             if db.execute("SELECT 1 FROM tasks WHERE session_id=? AND ended_at IS NULL", (session_id,)).fetchone():
                 raise SessionConflict("Cancel or finish active tasks before deleting this session")
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='session_permissions'").fetchone():
+                db.execute("DELETE FROM session_permissions WHERE session_id=?", (session_id,))
             db.execute("DELETE FROM events WHERE task_id IN (SELECT id FROM tasks WHERE session_id=?)", (session_id,))
             db.execute("DELETE FROM tasks WHERE session_id=?", (session_id,))
             return bool(db.execute("DELETE FROM sessions WHERE id=?", (session_id,)).rowcount)

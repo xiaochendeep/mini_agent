@@ -1206,3 +1206,36 @@ html, body {
  .composer-box .send-btn {width:38px;height:38px;margin-left:2px;}
 }
 @media(prefers-reduced-motion:reduce) {.composer-activity.busy {animation:none;}}
+.context-ring {border:0;cursor:pointer;position:relative;background:conic-gradient(var(--text-muted) var(--context-fill,0%),var(--border-subtle) 0);animation:none!important;padding:0;}
+.context-ring::after {content:'';position:absolute;inset:3px;background:var(--bg-canvas);border-radius:50%;}
+.context-ring.context-warn {background:conic-gradient(var(--warn) var(--context-fill),var(--border-subtle) 0);}
+.context-ring.context-full {background:conic-gradient(var(--error) var(--context-fill),var(--border-subtle) 0);}
+#session-control-dialog {width:min(460px,calc(100vw - 32px));max-height:85vh;border:1px solid var(--border-subtle);border-radius:22px;padding:22px;background:var(--bg-canvas);color:var(--text-primary);box-shadow:var(--shadow-soft);}
+#session-control-dialog::backdrop {background:#0005;}
+#session-control-dialog header {display:flex;align-items:center;justify-content:space-between;gap:12px;}
+#session-control-dialog h3 {margin:0 0 14px;}
+#session-control-dialog button {cursor:pointer;color:inherit;}
+#session-control-dialog header button {border:0;background:transparent;font-size:24px;}
+.control-body {white-space:pre-line;font-size:14px;line-height:1.7;}
+.permission-option {display:block;width:100%;padding:12px;margin:8px 0;text-align:left;border:1px solid var(--border-subtle);border-radius:12px;background:var(--bg-surface-card);}
+.permission-option small {display:block;color:var(--text-secondary);}
+.permission-option:disabled {opacity:.55;cursor:not-allowed!important;}
+.control-error {color:var(--error);}
+@media(max-width:600px){.context-ring {display:inline-block;margin-right:2px;}.composer-model-btn {max-width:120px;}.composer-permission {max-width:115px;overflow:hidden;text-overflow:ellipsis;}}
+
+.mobile-history-btn {display:none;}
+@media(max-width:600px){
+ .mobile-history-btn {display:inline-flex;flex-shrink:0;}
+ .sidebar,.sidebar.collapsed {position:fixed;z-index:60;left:0;top:0;bottom:0;width:264px;min-width:264px;transform:translateX(-100%);}
+ .sidebar.mobile-open {transform:translateX(0);}
+ .top-bar {padding:8px;gap:4px;}
+ .top-bar-left,.top-bar-right {gap:4px;}
+ .brand-name {display:none;}
+ #btn-toggle-inspector {font-size:0;padding:8px;}
+ .composer-toolbar {gap:4px;}
+ .composer-left-actions {min-width:0;}
+ .composer-permission {font-size:12px;max-width:95px;}
+ .composer-model-btn {max-width:106px;}
+ .composer-model-btn .bolt-icon {display:none;}
+ .inspector-drawer {max-width:100vw;min-width:0;}
+}
