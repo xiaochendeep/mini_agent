@@ -148,7 +148,7 @@
             </div>
           </div>
 
-          <!-- Floating M3 Pill Composer (Image 2 style right side, no mic) -->
+          <!-- Session composer -->
           <div class="composer-wrap">
             <div class="workspace-strip hidden" id="workspace-strip"></div>
             <div class="mention-popover hidden" id="mention-popover" role="dialog" aria-label="Mention GitHub projects"></div>
@@ -157,7 +157,7 @@
               <textarea
                 id="composer-input"
                 rows="1"
-                placeholder="Ask Mini Agent... (Enter 发送，Shift+Enter 换行)"
+                placeholder="和 Mini Agent 一起工作" aria-label="会话消息"
               ></textarea>
               <div class="composer-toolbar">
                 <div class="composer-left-actions">
@@ -168,8 +168,10 @@
                       <line x1="5" y1="12" x2="19" y2="12" />
                     </svg>
                   </button>
+                  <button class="composer-permission" id="btn-composer-permission" type="button" title="查看工具权限与审批设置">需要确认</button>
                 </div>
                 <div class="composer-right-actions">
+                  <span class="composer-activity" id="composer-activity" role="status" aria-label="就绪" title="就绪"></span>
                   <div class="model-picker-wrap">
                     <button
                       class="composer-model-btn"
@@ -206,6 +208,7 @@
                       </button>
                     </div>
                   </div>
+                  <select class="composer-effort" id="composer-effort" aria-label="推理强度" title="推理强度"><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select>
                   <button class="send-btn is-empty" id="btn-send" title="发送消息" aria-label="Send message">
                     <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2">
                       <line x1="12" y1="19" x2="12" y2="5" />
@@ -216,7 +219,7 @@
               </div>
             </div>
             <div class="composer-footnote">
-              会话、任务事件与用量保存至 SQLite，原有 JSON 数据保留。
+              Enter 发送 · Shift + Enter 换行
             </div>
           </div>
         </section>
