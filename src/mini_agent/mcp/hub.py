@@ -80,6 +80,8 @@ class McpConnection:
         return open(os.devnull, "w", encoding="utf-8")
 
     def _build_client(self, errlog: IO[str]) -> tuple[Any, Any | None]:
+        if self._target is None and self.config.transport == "stdio" and os.environ.get("MINI_AGENT_BLOCK_STDIO_MCP") == "1":
+            raise RuntimeError("stdio MCP requires a sandbox adapter; direct host execution is disabled")
         mcp = _require_mcp()
         if self._target is not None:
             return mcp.Client(self._target), None
