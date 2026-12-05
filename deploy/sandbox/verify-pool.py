@@ -59,7 +59,7 @@ async def main():
             await c.post('/sessions/'+u+'/cancel')
             r=await execute(s,"python -c \"from pathlib import Path; print(Path('node.txt').read_text())\"")
             assert r['sandbox_id']!=first and r['stdout']=='node-ok\n'
-            isolated=await c.get('/sessions/'+s+'/checkpoint',headers={'Authorization':'Bearer '+tokens['lane-1']})
+            isolated=await c.get('/sessions/'+s+'/checkpoint',headers={'Authorization':'Bearer '+(tokens.get('codex') or tokens['lane-1'])})
             assert isolated.json()=={'version':0,'files':{}}
             print('PASS virtual output, rollback/fallback once, Python/Node, readonly, timeout, 2+2 pool, queue, cancellation, checkpoint recovery, lane isolation',flush=True)
         finally:
