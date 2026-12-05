@@ -1167,3 +1167,42 @@ html, body {
 #delivery-show-all {padding:18px 0 0;font-size:15px;}
 #delivery-add-form {margin-top:16px;}
 #delivery-add-form input {display:block;box-sizing:border-box;width:100%;margin:8px 0;padding:8px;border:1px solid #dadce0;border-radius:8px;}
+
+/* Quiet, spacious composer inspired by the supplied reference. */
+.composer-wrap {max-width:980px;}
+.composer-box {background:var(--bg-canvas);border:1px solid var(--border-subtle);border-radius:34px;padding:22px 22px 16px;box-shadow:0 2px 10px rgba(0,0,0,.035);}
+.composer-box textarea {font-size:20px;line-height:1.5;min-height:76px;padding:0 2px;}
+.composer-box textarea::placeholder {color:var(--text-muted);opacity:.55;}
+.composer-toolbar {margin-top:16px;gap:12px;}
+.composer-left-actions {gap:12px;flex-shrink:0;}
+.composer-right-actions {gap:8px;min-width:0;}
+.attach-btn {width:32px;height:40px;color:var(--text-primary);}
+.attach-btn svg {width:25px;height:25px;}
+.composer-permission {border:0;background:transparent;color:#a53e12;font:500 16px var(--font-sans);padding:8px 0;cursor:pointer;white-space:nowrap;}
+[data-theme="dark"] .composer-permission {color:#efab80;}
+.composer-permission:hover {text-decoration:underline;text-underline-offset:4px;}
+.composer-model-btn {font-size:17px;padding:6px 2px;gap:7px;max-width:290px;}
+.composer-model-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.composer-model-btn .bolt-icon {width:19px;height:19px;}
+.composer-model-tag:empty {display:none;}
+.composer-effort {appearance:none;border:0;background:transparent;color:var(--text-muted);font:16px var(--font-sans);padding:8px 4px;cursor:pointer;}
+.composer-effort option {background:var(--bg-canvas);color:var(--text-primary);}
+.composer-activity {width:16px;height:16px;border:3px solid var(--border-subtle);border-top-color:var(--text-muted);border-radius:50%;margin-right:10px;flex-shrink:0;}
+.composer-activity.busy {animation:composer-spin 1s linear infinite;}
+@keyframes composer-spin {to {transform:rotate(360deg)}}
+.composer-box .send-btn {width:44px;height:44px;margin-left:8px;background:var(--text-primary);color:var(--bg-canvas);}
+.composer-box .send-btn.is-empty {opacity:.4;}
+.composer-footnote {font-size:11px;opacity:.65;margin-top:8px;}
+.composer-toolbar button:focus-visible,.composer-effort:focus-visible {outline:2px solid var(--accent);outline-offset:3px;}
+@media(max-width:600px) {
+ .composer-wrap {padding:8px 10px 12px;}
+ .composer-box {border-radius:26px;padding:16px;}
+ .composer-box textarea {font-size:18px;min-height:64px;}
+ .composer-left-actions {gap:6px;}
+ .composer-permission {font-size:14px;}
+ .composer-right-actions {gap:4px;}
+ .composer-model-btn {font-size:14px;max-width:155px;}
+ .composer-activity {display:none;}
+ .composer-box .send-btn {width:38px;height:38px;margin-left:2px;}
+}
+@media(prefers-reduced-motion:reduce) {.composer-activity.busy {animation:none;}}
